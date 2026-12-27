@@ -15,6 +15,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
+mod options;
+
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
 const LEVELS: [&str; 3] = ["Novize", "Profi", "Meister"];
 
@@ -87,6 +89,7 @@ pub struct App {
     save: Save,
     screen: Screen,
     sel: usize,
+    options: options::Interaction,
     main_sel: usize,
     course: usize,
     mode: Mode,
@@ -183,6 +186,7 @@ impl App {
             save,
             screen: Screen::Main,
             sel: 0,
+            options: Default::default(),
             main_sel: 0,
             course: 0,
             mode: Mode::Cup,
@@ -387,6 +391,9 @@ impl App {
     }
 
     fn go(&mut self, s: Screen) {
+        if self.screen == Screen::Options {
+            self.options.finish(&self.save);
+        }
         self.screen = s;
         self.sel = match s {
             Screen::Main => self.main_sel,
@@ -415,11 +422,21 @@ impl App {
 
     fn nav(&mut self, ctx: &egui::Context) -> Nav {
         let mut n = ctx.input(|i| {
+            self.options.begin_frame(i);
+            let change = |key| {
+                if self.screen == Screen::Options {
+                    options::pressed(i, key)
+                } else {
+                    i.key_pressed(key)
+                }
+            };
             let p = |k| i.key_pressed(k) as i32;
             Nav {
-                dx: p(Key::ArrowRight) + p(Key::D) - p(Key::ArrowLeft) - p(Key::A),
+                dx: change(Key::ArrowRight) as i32 + change(Key::D) as i32
+                    - change(Key::ArrowLeft) as i32
+                    - change(Key::A) as i32,
                 dy: p(Key::ArrowDown) + p(Key::S) - p(Key::ArrowUp) - p(Key::W),
-                ok: i.key_pressed(Key::Enter) || i.key_pressed(Key::Space),
+                ok: change(Key::Enter) || change(Key::Space),
                 back: i.key_pressed(Key::Escape) || i.key_pressed(Key::Backspace),
                 tab: i.key_pressed(Key::Tab),
                 start: i.key_pressed(Key::Escape),
@@ -1143,7 +1160,7 @@ impl App {
         ctx.input(|i| {
             let over = i.pointer.hover_pos().is_some_and(|p| r.contains(p));
             let moved = i.pointer.delta().length() > 0.0;
-            (over && moved, over && i.pointer.primary_clicked())
+            (over && moved, over && self.options.allows_click(i))
         })
     }
 
@@ -1452,66 +1469,6 @@ impl App {
         }
     }
 
-    fn menu_options(&mut self, ctx: &egui::Context, k: &Ink, full: Rect, n: Nav) {
-        let z = k.k;
-        k.fade_x(full, a(INK, 0.88), a(INK, 0.0));
-        let x = full.left() + 56.0 * z;
-        k.slant(pos2(x, full.top() + 26.0 * z), Align2::LEFT_TOP, "Einstellungen", W::Black, 58.0, PAPER);
-        let pc = |v: f32| format!("{:.0} %", v * 100.0);
-        let rows = [
-            ("Musik", pc(self.save.music)),
-            ("Geräusche", pc(self.save.sfx)),
-            ("Grafik", ["Schnell", "Ausgewogen", "Schön"][self.save.quality].to_string()),
-            ("Look", STYLES[self.save.style].to_string()),
-            ("Kamera", ["Nah", "Weit", "Cockpit"][self.save.cam.min(2)].to_string()),
-            ("Vollbild", if self.save.fullscreen { "An" } else { "Aus" }.to_string()),
-            ("Kameraeffekte", if self.save.reduced_motion { "Reduziert" } else { "Normal" }.to_string()),
-        ];
-        if n.dy != 0 {
-            self.sel = (self.sel as i32 + n.dy).rem_euclid(rows.len() as i32) as usize;
-            self.audio.play(Sfx::Click, 0.8, 0.0);
-        }
-        let mut d = n.dx + n.ok as i32;
-        for (i, (l, v)) in rows.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(x - 10.0 * z, full.top() + (140.0 + 72.0 * i as f32) * z), vec2(620.0 * z, 60.0 * z));
-            let (over, click) = self.click(ctx, r);
-            if over || click {
-                self.sel = i;
-            }
-            if click {
-                let left = ctx.input(|q| q.pointer.hover_pos()).is_some_and(|p| p.x < r.left() + r.width() * 0.6);
-                d = if left { -1 } else { 1 };
-            }
-            let on = self.sel == i;
-            k.skew(r, if on { RED } else { a(INK, 0.75) });
-            let fg = if on { INK } else { PAPER };
-            k.text(r.left_center() + vec2(30.0 * z, 0.0), Align2::LEFT_CENTER, l, W::Bold, 36.0, fg);
-            k.text(r.right_center() - vec2(140.0 * z, 0.0), Align2::CENTER_CENTER, &format!("‹  {v}  ›"), W::Black, 36.0, fg);
-        }
-        if d != 0 {
-            let cyc = |v: usize, m: i32| (v as i32 + d).rem_euclid(m) as usize;
-            match self.sel {
-                0 => self.save.music = (self.save.music + d as f32 * 0.1).clamp(0.0, 1.0),
-                1 => self.save.sfx = (self.save.sfx + d as f32 * 0.1).clamp(0.0, 1.0),
-                2 => self.save.quality = cyc(self.save.quality, 3),
-                3 => self.save.style = cyc(self.save.style, 4),
-                4 => self.save.cam = cyc(self.save.cam, 3),
-                5 => {
-                    self.save.fullscreen = !self.save.fullscreen;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.save.fullscreen));
-                }
-                _ => self.save.reduced_motion = !self.save.reduced_motion,
-            }
-            self.audio.volumes(self.save.music, self.save.sfx);
-            self.audio.play(Sfx::Pick, 0.8, 0.0);
-            self.save.store();
-        }
-        self.foot(k, full, "Links und rechts ändern, Esc zurück");
-        if n.back {
-            self.go(Screen::Main);
-        }
-    }
-
     fn menu_help(&mut self, k: &Ink, full: Rect, n: Nav) {
         let z = k.k;
         k.p.rect_filled(full, 0.0, a(INK, 0.78));
@@ -1752,6 +1709,10 @@ impl eframe::App for App {
         [0.03, 0.06, 0.07, 1.0]
     }
 
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.options.finish(&self.save);
+    }
+
     fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
         self.tick += 1;
         for (t, k) in &self.script {
@@ -1791,7 +1752,13 @@ impl eframe::App for App {
             }
         }
         // Look überall mit V umschalten
-        if ctx.input(|i| i.key_pressed(Key::V)) {
+        if ctx.input(|i| {
+            if self.screen == Screen::Options {
+                self.options.allows_shortcut(i, nav) && options::pressed(i, Key::V)
+            } else {
+                i.key_pressed(Key::V)
+            }
+        }) {
             self.save.style = (self.save.style + 1) % 4;
             self.save.store();
             for h in 0..self.cams.len().min(2) {

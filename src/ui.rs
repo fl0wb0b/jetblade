@@ -115,8 +115,22 @@ impl Ink<'_> {
     }
 }
 
+fn skew_offset(r: Rect) -> f32 {
+    (r.height() * 0.22).min(r.width() * 0.4)
+}
+
+/// Dieselbe Schräge wie beim Zeichnen, ohne die freien Ecken der Hitbox.
+pub fn skew_contains(r: Rect, p: Pos2) -> bool {
+    if !r.contains(p) || r.height() <= 0.0 {
+        return false;
+    }
+    let d = skew_offset(r);
+    let left = r.left() + d * (r.bottom() - p.y) / r.height();
+    p.x >= left && p.x <= left + r.width() - d
+}
+
 fn skewed(r: Rect) -> Vec<Pos2> {
-    let d = (r.height() * 0.22).min(r.width() * 0.4);
+    let d = skew_offset(r);
     vec![pos2(r.left() + d, r.top()), pos2(r.right(), r.top()), pos2(r.right() - d, r.bottom()), pos2(r.left(), r.bottom())]
 }
 
