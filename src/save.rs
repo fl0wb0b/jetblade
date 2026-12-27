@@ -39,6 +39,50 @@ impl Record {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HudStyle {
+    Classic,
+    Minimal,
+    #[default]
+    #[serde(other)]
+    Modern,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HudSettings {
+    pub style: HudStyle,
+    pub size: u8,
+    pub opacity: u8,
+    pub minimap: bool,
+    pub messages: bool,
+    pub animations: bool,
+}
+
+impl Default for HudSettings {
+    fn default() -> Self {
+        Self {
+            style: HudStyle::Modern,
+            size: 100,
+            opacity: 100,
+            minimap: true,
+            messages: true,
+            animations: true,
+        }
+    }
+}
+
+impl HudSettings {
+    pub const SIZE: (u8, u8) = (80, 120);
+    pub const OPACITY: (u8, u8) = (50, 100);
+
+    pub fn normalize(&mut self) {
+        self.size = self.size.clamp(Self::SIZE.0, Self::SIZE.1);
+        self.opacity = self.opacity.clamp(Self::OPACITY.0, Self::OPACITY.1);
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Save {
@@ -49,6 +93,7 @@ pub struct Save {
     pub level: usize,
     pub fullscreen: bool,
     pub reduced_motion: bool,
+    pub hud: HudSettings,
     pub craft: [usize; 2],
     pub tune: [f32; 2],
     pub cam: usize,
@@ -59,7 +104,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Self {
-        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
+        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, hud: HudSettings::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
     }
 }
 
@@ -84,6 +129,7 @@ impl Save {
         for c in &mut s.craft {
             *c = (*c).min(29);
         }
+        s.hud.normalize();
         s.level = s.level.min(2);
         s.quality = s.quality.min(2);
         s.style = s.style.min(3);
@@ -161,9 +207,14 @@ mod tests {
         let mut s = Save::default();
         write_atomic(&path, &s).unwrap();
         s.reduced_motion = true;
+        s.hud.style = HudStyle::Minimal;
+        s.hud.opacity = 67;
+        s.hud.size = 107;
+        s.hud.minimap = false;
         write_atomic(&path, &s).unwrap();
         let loaded: Save = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(loaded.reduced_motion);
+        assert_eq!(loaded.hud, s.hud);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }

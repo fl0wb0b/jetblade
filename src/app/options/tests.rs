@@ -73,7 +73,7 @@ fn slider_percentages_and_hitboxes_scale_together() {
             if i < 2 {
                 for p in 0..=100 {
                     let x = egui::lerp(r.rail(), p as f32 / 100.0);
-                    assert_eq!(percent(r.volume(x)), p);
+                    assert_eq!(percent(r.fraction(x)), p);
                 }
             }
         }
@@ -278,4 +278,74 @@ fn escape_while_holding_slider_does_not_click_through_to_main() {
             })
         });
     }
+}
+
+#[test]
+fn hud_page_reuses_controls_without_touching_audio() {
+    let mut m = Menu::default();
+    m.click(720., 71.);
+    assert!(m.state.hud_page);
+    m.click(756., 170.);
+    assert_eq!(m.save.hud.style, HudStyle::Minimal);
+    m.click(756., 170.);
+    assert_eq!(m.save.hud.style, HudStyle::Classic);
+    m.click(420., 242.);
+    assert_eq!(m.save.hud.size, 80);
+    m.click(756., 242.);
+    assert_eq!(m.save.hud.size, 85);
+    m.click(628., 242.);
+    assert_eq!(m.save.hud.size, 120);
+    m.click(524., 314.);
+    assert_eq!(m.save.hud.opacity, 75);
+    for y in [386., 458., 530.] {
+        m.click(736., y);
+    }
+    let hud = m.save.hud;
+    assert!(!hud.minimap && !hud.messages && !hud.animations);
+    assert_eq!((m.save.music, m.save.sfx), (0.6, 0.8));
+    let loaded: Save = serde_json::from_slice(&serde_json::to_vec(&m.save).unwrap()).unwrap();
+    assert_eq!(loaded.hud, hud);
+    m.frame(
+        vec![],
+        Nav {
+            tab: true,
+            ..Default::default()
+        },
+    );
+    assert!(!m.state.hud_page);
+    assert_eq!(m.sel, 0);
+}
+
+#[test]
+fn hud_drag_locks_page_and_respects_limits() {
+    let mut m = Menu::default();
+    let tab = Nav {
+        tab: true,
+        ..Default::default()
+    };
+    m.frame(vec![], tab);
+    m.frame(vec![button(524., 314., true)], Nav::default());
+    m.frame(vec![Event::PointerMoved(pos2(-100., 71.))], tab);
+    assert_eq!(m.save.hud.opacity, 50);
+    assert!(m.state.hud_page && m.state.dirty);
+    m.frame(vec![button(900., 71., false)], Nav::default());
+    assert_eq!(m.save.hud.opacity, 100);
+    assert!(m.state.held.is_none());
+    m.frame(
+        vec![],
+        Nav {
+            dy: -1,
+            ..Default::default()
+        },
+    );
+    m.frame(
+        vec![],
+        Nav {
+            dx: -1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(m.save.hud.size, 95);
+    m.click(550., 71.);
+    assert!(!m.state.hud_page);
 }

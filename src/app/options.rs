@@ -1,7 +1,7 @@
 //! Einstellungen im gleichen Koordinatensystem wie die übrigen Menüs.
 use super::{App, Nav, STYLES, Screen};
 use crate::audio::Sfx;
-use crate::save::Save;
+use crate::save::{HudSettings, HudStyle, Save};
 use crate::ui::*;
 use eframe::egui::{
     self, Align2, Event, InputState, PointerButton, Pos2, Rect, Stroke, pos2, vec2,
@@ -19,6 +19,12 @@ enum Setting {
     Camera,
     Fullscreen,
     Motion,
+    Design,
+    Size,
+    Opacity,
+    Map,
+    Messages,
+    Animations,
 }
 
 use Setting::*;
@@ -32,12 +38,30 @@ const ROWS: [(Setting, &str); 7] = [
     (Motion, "Kameraeffekte"),
 ];
 
+const HUD_ROWS: [(Setting, &str); 6] = [
+    (Design, "HUD-Stil"),
+    (Size, "HUD-Größe"),
+    (Opacity, "HUD-Deckkraft"),
+    (Map, "Minimap"),
+    (Messages, "Rennmeldungen"),
+    (Animations, "HUD-Animationen"),
+];
+const DESIGNS: [(HudStyle, &str); 3] = [
+    (HudStyle::Classic, "Klassisch"),
+    (HudStyle::Modern, "Modern"),
+    (HudStyle::Minimal, "Minimal"),
+];
+
+fn design_index(hud: &HudSettings) -> usize {
+    DESIGNS.iter().position(|v| v.0 == hud.style).unwrap_or(1)
+}
+
 fn percent(volume: f32) -> i32 {
     (volume * 100.0).round().clamp(0.0, 100.0) as i32
 }
 
 enum Value {
-    Volume(i32),
+    Slider(i32, f32),
     Choice(&'static str),
     Toggle(bool, &'static str),
 }
@@ -45,8 +69,27 @@ enum Value {
 impl Setting {
     fn value(self, save: &Save) -> Value {
         match self {
-            Music => Value::Volume(percent(save.music)),
-            Effects => Value::Volume(percent(save.sfx)),
+            Music | Effects | Size | Opacity => {
+                let (v, min, max) = self.range(save);
+                Value::Slider(v, (v - min) as f32 / (max - min) as f32)
+            }
+            Design => Value::Choice(DESIGNS[design_index(&save.hud)].1),
+            Map => Value::Toggle(
+                save.hud.minimap,
+                if save.hud.minimap { "An" } else { "Aus" },
+            ),
+            Messages => Value::Toggle(
+                save.hud.messages,
+                if save.hud.messages { "An" } else { "Aus" },
+            ),
+            Animations => Value::Toggle(
+                save.hud.animations,
+                if save.hud.animations {
+                    "An"
+                } else {
+                    "Reduziert"
+                },
+            ),
             Quality => Value::Choice(QUALITY[save.quality]),
             Style => Value::Choice(STYLES[save.style]),
             Camera => Value::Choice(CAMERAS[save.cam]),
@@ -64,9 +107,20 @@ impl Setting {
         }
     }
 
-    fn step(self, save: &mut Save, direction: i32) -> bool {
-        let cycle =
-            |i: usize, count: usize| (i as i32 + direction).rem_euclid(count as i32) as usize;
+    fn range(self, save: &Save) -> (i32, i32, i32) {
+        let (value, (min, max)) = match self {
+            Music => (percent(save.music) as u8, (0, 100)),
+            Effects => (percent(save.sfx) as u8, (0, 100)),
+            Size => (save.hud.size, HudSettings::SIZE),
+            Opacity => (save.hud.opacity, HudSettings::OPACITY),
+            _ => unreachable!("Nur für Schieberegler"),
+        };
+        (value.into(), min.into(), max.into())
+    }
+
+    fn set(self, save: &mut Save, value: i32) -> bool {
+        let (old, min, max) = self.range(save);
+        let value = value.clamp(min, max);
         match self {
             Music | Effects => {
                 let v = if matches!(self, Music) {
@@ -74,13 +128,27 @@ impl Setting {
                 } else {
                     &mut save.sfx
                 };
-                let next = (percent(*v) + direction * 5).clamp(0, 100);
-                let next = next as f32 / 100.0;
-                if next == *v {
-                    return false;
-                }
-                *v = next;
+                let next = value as f32 / 100.0;
+                return std::mem::replace(v, next) != next;
             }
+            Size => save.hud.size = value as u8,
+            Opacity => save.hud.opacity = value as u8,
+            _ => unreachable!(),
+        }
+        old != value
+    }
+
+    fn step(self, save: &mut Save, direction: i32) -> bool {
+        let cycle =
+            |i: usize, count: usize| (i as i32 + direction).rem_euclid(count as i32) as usize;
+        match self {
+            Music | Effects | Size | Opacity => {
+                return self.set(save, self.range(save).0 + direction * 5);
+            }
+            Design => save.hud.style = DESIGNS[cycle(design_index(&save.hud), DESIGNS.len())].0,
+            Map => save.hud.minimap = !save.hud.minimap,
+            Messages => save.hud.messages = !save.hud.messages,
+            Animations => save.hud.animations = !save.hud.animations,
             Quality => save.quality = cycle(save.quality, QUALITY.len()),
             Style => save.style = cycle(save.style, STYLES.len()),
             Camera => save.cam = cycle(save.cam, CAMERAS.len()),
@@ -97,6 +165,7 @@ enum Control {
     More,
     Slider,
     Switch,
+    Page(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -125,15 +194,23 @@ impl Row {
         }
     }
 
+    fn tab(self, hud: bool) -> Rect {
+        let z = self.area.height() / 60.0;
+        Rect::from_min_size(
+            self.area.min + vec2(if hud { 596.0 } else { 435.0 }, -93.0) * z,
+            vec2(155.0, 48.0) * z,
+        )
+    }
+
     fn hit(self, setting: Setting, p: Pos2) -> Option<Control> {
-        if matches!(setting, Fullscreen | Motion) {
+        if matches!(setting, Fullscreen | Motion | Map | Messages | Animations) {
             return skew_contains(self.switch, p).then_some(Control::Switch);
         }
         if skew_contains(self.less, p) {
             Some(Control::Less)
         } else if skew_contains(self.more, p) {
             Some(Control::More)
-        } else if matches!(setting, Music | Effects) && self.slider.contains(p) {
+        } else if matches!(setting, Music | Effects | Size | Opacity) && self.slider.contains(p) {
             Some(Control::Slider)
         } else {
             None
@@ -146,8 +223,8 @@ impl Row {
         r.left()..=r.right()
     }
 
-    fn volume(self, x: f32) -> f32 {
-        percent(egui::remap_clamp(x, self.rail(), 0.0..=1.0)) as f32 / 100.0
+    fn fraction(self, x: f32) -> f32 {
+        egui::remap_clamp(x, self.rail(), 0.0..=1.0)
     }
 }
 
@@ -161,6 +238,7 @@ pub(super) fn pressed(i: &InputState, target: egui::Key) -> bool {
 
 #[derive(Default)]
 pub(super) struct Interaction {
+    pub(super) hud_page: bool,
     held: Option<Control>,
     dirty: bool,
     // Ein in den Einstellungen begonnener Klick gehört nie dem Folgemenü.
@@ -168,6 +246,10 @@ pub(super) struct Interaction {
 }
 
 impl Interaction {
+    fn items(&self) -> &'static [(Setting, &'static str)] {
+        if self.hud_page { &HUD_ROWS } else { &ROWS }
+    }
+
     pub(super) fn begin_frame(&mut self, i: &InputState) {
         if self.block_click && i.pointer.primary_pressed() {
             self.block_click = false;
@@ -208,6 +290,17 @@ impl Interaction {
             self.held = None;
             return;
         }
+        if n.tab
+            && self.held.is_none()
+            && !i.pointer.primary_down()
+            && !i.pointer.primary_released()
+        {
+            self.hud_page = !self.hud_page;
+            *sel = 0;
+            return;
+        }
+        let items = self.items();
+        let rows = &rows[..items.len()];
         let mut mouse = self.held.is_some();
         for event in &i.events {
             let pos = match *event {
@@ -219,10 +312,18 @@ impl Interaction {
                 } => {
                     mouse = true;
                     if self.held.is_none()
+                        && let Some(hud) = [false, true]
+                            .into_iter()
+                            .find(|&v| skew_contains(rows[0].tab(v), pos))
+                    {
+                        self.held = Some(Control::Page(hud));
+                        continue;
+                    }
+                    if self.held.is_none()
                         && let Some(index) = rows.iter().position(|r| skew_contains(r.area, pos))
                     {
                         *sel = index;
-                        self.held = rows[index].hit(ROWS[index].0, pos);
+                        self.held = rows[index].hit(items[index].0, pos);
                     }
                     pos
                 }
@@ -235,7 +336,14 @@ impl Interaction {
                 } => {
                     mouse = true;
                     if let Some(key) = self.held.take() {
-                        let setting = ROWS[*sel].0;
+                        if let Control::Page(hud) = key {
+                            if skew_contains(rows[0].tab(hud), pos) {
+                                self.hud_page = hud;
+                                *sel = 0;
+                            }
+                            return;
+                        }
+                        let setting = items[*sel].0;
                         if key == Control::Slider {
                             self.slide(save, setting, rows[*sel], pos.x);
                         } else if rows[*sel].hit(setting, pos) == Some(key) {
@@ -252,7 +360,7 @@ impl Interaction {
                 _ => continue,
             };
             if self.held == Some(Control::Slider) {
-                self.slide(save, ROWS[*sel].0, rows[*sel], pos.x);
+                self.slide(save, items[*sel].0, rows[*sel], pos.x);
             }
         }
         if !i.pointer.primary_down() {
@@ -262,10 +370,10 @@ impl Interaction {
             return;
         }
         if n.dy != 0 {
-            *sel = (*sel as i32 + n.dy.signum()).rem_euclid(ROWS.len() as i32) as usize;
+            *sel = (*sel as i32 + n.dy.signum()).rem_euclid(items.len() as i32) as usize;
         }
         if n.dx != 0 || n.ok {
-            self.dirty |= ROWS[*sel]
+            self.dirty |= items[*sel]
                 .0
                 .step(save, if n.dx != 0 { n.dx.signum() } else { 1 });
         } else if n.dy == 0
@@ -278,14 +386,9 @@ impl Interaction {
     }
 
     fn slide(&mut self, save: &mut Save, setting: Setting, row: Row, x: f32) {
-        let volume = match setting {
-            Music => &mut save.music,
-            Effects => &mut save.sfx,
-            _ => return,
-        };
-        let next = row.volume(x);
-        self.dirty |= *volume != next;
-        *volume = next;
+        let (_, min, max) = setting.range(save);
+        let next = egui::lerp(min as f32..=max as f32, row.fraction(x));
+        self.dirty |= setting.set(save, next.round() as i32);
     }
 }
 
@@ -296,6 +399,7 @@ impl App {
         let before = (self.save.music, self.save.sfx);
         let fullscreen = self.save.fullscreen;
         let selected = self.sel;
+        let old_page = self.options.hud_page;
         let pointer = ctx.input(|i| {
             self.options
                 .input(&rows, &mut self.sel, &mut self.save, i, n);
@@ -310,7 +414,7 @@ impl App {
         if self.options.held.is_none() && self.options.dirty {
             self.options.finish(&self.save);
             self.audio.play(Sfx::Pick, 0.8, 0.0);
-        } else if selected != self.sel && n.dy != 0 {
+        } else if old_page != self.options.hud_page || (selected != self.sel && n.dy != 0) {
             self.audio.play(Sfx::Click, 0.8, 0.0);
         }
 
@@ -323,9 +427,34 @@ impl App {
             58.0,
             PAPER,
         );
-        for (index, row) in rows.iter().enumerate() {
+        for (hud, label) in [(false, "Spiel"), (true, "Renn-HUD")] {
+            let r = rows[0].tab(hud);
+            let hot = pointer.is_some_and(|p| skew_contains(r, p))
+                && (self.options.held.is_none() || self.options.held == Some(Control::Page(hud)));
+            if hot {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let bg = if hot && self.options.held.is_some() {
+                GOLD
+            } else if hot {
+                PAPER
+            } else if self.options.hud_page == hud {
+                RED
+            } else {
+                INK
+            };
+            k.skew(r, bg);
+            k.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                label,
+                W::Black,
+                28.0,
+                if bg == INK { PAPER } else { INK },
+            );
+        }
+        for (index, (row, &(setting, label))) in rows.iter().zip(self.options.items()).enumerate() {
             let on = index == self.sel;
-            let (setting, label) = ROWS[index];
             let hit = pointer.and_then(|p| row.hit(setting, p));
             let hover = hit
                 .filter(|&c| self.options.held.is_none() || (on && self.options.held == Some(c)));
@@ -358,7 +487,7 @@ impl App {
         self.foot(
             k,
             full,
-            "Regler ziehen oder mit Links/Rechts ändern, Esc zurück",
+            "Tab / Y: Seite wechseln     Links/Rechts: ändern     Esc: zurück",
         );
         if n.back {
             self.go(Screen::Main);
@@ -419,10 +548,11 @@ impl Row {
 
                 return;
             }
-            Value::Volume(v) => {
+            Value::Slider(v, fill) => {
                 self.draw_slider(
                     k,
                     v,
+                    fill,
                     fg,
                     hover == Some(Control::Slider),
                     held == Some(Control::Slider),
@@ -467,7 +597,15 @@ impl Row {
         }
     }
 
-    fn draw_slider(&self, k: &Ink, v: i32, fg: egui::Color32, hot: bool, dragging: bool) {
+    fn draw_slider(
+        &self,
+        k: &Ink,
+        v: i32,
+        fraction: f32,
+        fg: egui::Color32,
+        hot: bool,
+        dragging: bool,
+    ) {
         let z = k.k;
         let r = self.slider;
 
@@ -479,11 +617,11 @@ impl Row {
             RED
         };
         let rail = self.rail();
-        let x = egui::lerp(rail.clone(), v as f32 / 100.0);
+        let x = egui::lerp(rail.clone(), fraction);
         k.p.rect_filled(r, 0.0, INK);
         let bar = Rect::from_x_y_ranges(rail, r.center().y - 5.0 * z..=r.center().y + 5.0 * z);
         k.p.rect_filled(bar, 0.0, a(PAPER, 0.3));
-        if v > 0 {
+        if fraction > 0.0 {
             k.p.rect_filled(
                 Rect::from_min_max(bar.min, pos2(x, bar.bottom())),
                 0.0,
