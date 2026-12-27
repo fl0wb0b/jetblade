@@ -1,0 +1,43 @@
+# Baut und testet das Spiel für Mac und Windows. Veröffentlicht nichts:
+# Die fertigen Dateien liegen danach beim jeweiligen Lauf unter "Artifacts".
+name: Bauen
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - run: bash paket/mac.sh fertig
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Jetblade-mac
+          path: fertig/Jetblade-mac.zip
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - run: cargo build --release
+      - name: Packen
+        run: |
+          New-Item -ItemType Directory -Force fertig/Jetblade-windows
+          Copy-Item target/release/jetblade.exe fertig/Jetblade-windows/Jetblade.exe
+          Copy-Item assets/sound/HERKUNFT.txt, assets/fonts/OFL.txt fertig/Jetblade-windows
+          Compress-Archive fertig/Jetblade-windows fertig/Jetblade-windows.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Jetblade-windows
+          path: fertig/Jetblade-windows.zip
+          if-no-files-found: error

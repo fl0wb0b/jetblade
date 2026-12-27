@@ -1,0 +1,8 @@
+target/
+fertig/
+shots/
+.DS_Store
+# alte Zwischenstände der Texturen
+assets/tex/beton/originals/
+assets/tex/klar/previous-textures/
+assets/tex/plakat/previous/

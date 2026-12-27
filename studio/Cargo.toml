@@ -1,0 +1,15 @@
+[package]
+name = "studio"
+version = "0.1.0"
+edition = "2024"
+
+# Eigenständig: das Spiel braucht dieses Werkzeug nicht, nur dessen Ergebnis in assets/sound.
+[workspace]
+
+[dependencies]
+claxon = "0.4.3"
+hound = "3.5.1"
+vorbis_rs = "0.5.6"
+
+[profile.release]
+opt-level = 3

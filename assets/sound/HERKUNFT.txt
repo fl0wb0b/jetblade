@@ -1,0 +1,10 @@
+Alle Stücke und Geräusche sind eigene Kompositionen und Klanggestaltung für dieses Spiel,
+eingespielt mit dem Werkzeug im Ordner "studio". Verwendete Einzelaufnahmen:
+
+Schlagzeug: MuldjordKit von Lars Muldjord / DrumGizmo, SFZ-Fassung von kinwie
+  https://github.com/sfzinstruments/DrumGizmo.MuldjordKit
+  Lizenz: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ (bearbeitet: gemischt, gefiltert, verdichtet, verlangsamt)
+Gitarren: Black And Green Guitars, Karoryfer Samples, CC0
+  https://github.com/sfzinstruments/karoryfer.black-and-green-guitars
+Bass: Black And Blue Basses, Karoryfer Samples, CC0
+  https://github.com/sfzinstruments/karoryfer.black-and-blue-basses

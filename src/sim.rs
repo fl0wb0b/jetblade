@@ -1,0 +1,1001 @@
+//! Rennsimulation: Fahrphysik im Streckensystem, Rempler, Energie, Gegner.
+use crate::craft::CRAFTS;
+use crate::track::{PadKind, Rng, Track};
+use glam::Vec3;
+use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
+
+pub const DT: f32 = 1.0 / 120.0;
+const MAGNET: f32 = 62.0;
+/// Boost kostet Energie und geht nur, wenn genug da ist.
+pub const BOOST_COST: f32 = 14.0;
+
+/// Drehrate bei vollem Einschlag: langsam wendig, schnell träge. Enge Kurven brauchen Luftbremse oder weniger Gas.
+fn turn_rate(v: f32) -> f32 {
+    2.10 - 0.46 * (v / 250.0).clamp(0.0, 1.45)
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Input {
+    pub steer: f32,
+    pub gas: f32,
+    pub brake: bool,
+    pub boost: bool,
+    /// Neigen: verstärkt die Kurve in diese Richtung.
+    pub lean: f32,
+    /// Seitlicher Rammstoß: -1, 0, 1 (nur im Moment des Auslösens)
+    pub ram: f32,
+    pub spin: bool,
+    /// In der Luft: 1 = Nase hoch, -1 = Nase runter
+    pub pitch: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum State {
+    Racing,
+    /// Von der Strecke gestürzt.
+    Falling,
+    /// Explodiert oder verschwunden.
+    Out,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Cup,
+    Single,
+    Time,
+    Knockout,
+    Duel,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Countdown(i32),
+    Boost(usize),
+    Pad(usize, PadKind),
+    Rail(usize, f32, Vec3),
+    Bump(usize, usize, f32, Vec3),
+    Explode(usize, Vec3),
+    Fall(usize),
+    Lap(usize, f32, bool),
+    Ko(usize, usize),
+    Ram(usize),
+    Finish(usize),
+    /// Aufgesetzt; wahr = sauber abgefangen
+    Land(usize, bool),
+    /// Schub aus einem gehaltenen Drift
+    Kick(usize),
+    Jump(usize),
+}
+
+pub struct Ship {
+    pub craft: usize,
+    pub human: Option<usize>,
+    pub s: f32,
+    pub lap: i32,
+    pub x: f32,
+    pub h: f32,
+    pub vh: f32,
+    pub yaw: f32,
+    pub vs: f32,
+    pub vx: f32,
+    pub steer: f32,
+    pub energy: f32,
+    pub boost_t: f32,
+    pub pad_t: f32,
+    pub ram_t: f32,
+    pub ram_dir: f32,
+    pub spin_t: f32,
+    pub cool: f32,
+    pub charge: bool,
+    pub draft: bool,
+    pub state: State,
+    pub gone_t: f32,
+    pub fall_off: Vec3,
+    pub fall_v: Vec3,
+    pub lap_start: f32,
+    pub laps: Vec<f32>,
+    pub finish: Option<f32>,
+    pub place: usize,
+    pub kos: u32,
+    pub last_hit: Option<(usize, f32)>,
+    pub rail_cd: f32,
+    pub gas: f32,
+    /// Balance Beschleunigung (0) … Höchsttempo (1)
+    pub tune: f32,
+    pub roll: f32,
+    /// Nase hoch (+) oder runter (-) im Flug
+    pub pitch: f32,
+    /// Flug nach Schanze oder Lücke: leichtere Schwerkraft
+    pub loft: bool,
+    /// gesammelter Drift, ab 0.4 gibt es beim Loslassen Schub
+    pub drift: f32,
+    pub kick_t: f32,
+    /// kurze Sperre, damit ein Angriff nur einmal trifft
+    strike: f32,
+    /// Federung des Luftkissens
+    pub sus: f32,
+    sus_v: f32,
+    /// seitliches Rutschen, für Ton und Funken
+    pub slip: f32,
+    /// verlorene Energie: Boost, Bande, Rempler, Angriffe
+    pub lost: [f32; 4],
+    skill: f32,
+    lane: f32,
+    seek: f32,
+    rng: Rng,
+}
+
+impl Ship {
+    pub fn speed(&self) -> f32 {
+        (self.vs * self.vs + self.vx * self.vx).sqrt()
+    }
+    pub fn kmh(&self) -> f32 {
+        self.speed() * 3.6
+    }
+    pub fn progress(&self, len: f32) -> f32 {
+        self.lap as f32 * len + self.s
+    }
+    pub fn active(&self) -> bool {
+        self.state == State::Racing
+    }
+}
+
+pub struct Race {
+    pub track: Arc<Track>,
+    pub mode: Mode,
+    pub laps: i32,
+    pub level: usize,
+    pub ships: Vec<Ship>,
+    /// Zeit seit Startsignal, davor negativ.
+    pub time: f32,
+    pub events: Vec<Event>,
+    pub order: Vec<usize>,
+    count: i32,
+    /// Restzeit seit dem letzten Rechenschritt, für ruckelfreie Bilder.
+    pub lag: f32,
+}
+
+pub struct Pose {
+    pub pos: Vec3,
+    pub fwd: Vec3,
+    pub up: Vec3,
+    pub right: Vec3,
+}
+
+/// Punkt auf der Oberfläche: (Position, Normale, Rechtsvektor)
+pub fn surface(tr: &Track, s: f32, x: f32, h: f32) -> (Vec3, Vec3, Vec3, Vec3) {
+    let a = tr.at(s);
+    let (off, n, r) = cross(a.k, x);
+    let p = a.pos + a.r * off.0 + a.u * off.1;
+    let nn = a.r * n.0 + a.u * n.1;
+    let rr = a.r * r.0 + a.u * r.1;
+    (p + nn * h, a.t, nn, rr)
+}
+
+/// Querschnitt: Versatz, Normale und Rechtsrichtung in (r, u).
+pub fn cross(k: f32, x: f32) -> ((f32, f32), (f32, f32), (f32, f32)) {
+    if k.abs() < 1e-4 {
+        return ((x, 0.0), (0.0, 1.0), (1.0, 0.0));
+    }
+    let a = k * x;
+    ((a.sin() / k, (1.0 - a.cos()) / k), (-a.sin(), a.cos()), (a.cos(), a.sin()))
+}
+
+pub struct Entry {
+    pub craft: usize,
+    pub human: Option<usize>,
+    pub tune: f32,
+    pub skill: f32,
+}
+
+impl Race {
+    pub fn new(track: Arc<Track>, mode: Mode, laps: i32, level: usize, grid: &[Entry], seed: u32) -> Race {
+        let mut rng = Rng(seed | 1);
+        for _ in 0..5 {
+            rng.next();
+        }
+        let ships = grid
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let row = i as f32;
+                let s = track.len - 14.0 - row * 9.0;
+                let x = if grid.len() == 1 { 0.0 } else { [-0.42f32, 0.42][i % 2] * track.at(s).half };
+                Ship {
+                    craft: e.craft, human: e.human, s, lap: 0, x, h: 0.0, vh: 0.0, yaw: 0.0, vs: 0.0, vx: 0.0,
+                    steer: 0.0, energy: 100.0, boost_t: 0.0, pad_t: 0.0, ram_t: 0.0, ram_dir: 0.0, spin_t: 0.0, cool: 0.0,
+                    charge: false, draft: false, state: State::Racing, gone_t: 0.0, fall_off: Vec3::ZERO, fall_v: Vec3::ZERO,
+                    lap_start: 0.0, laps: vec![], finish: None, place: i + 1, kos: 0, last_hit: None, rail_cd: 0.0, gas: 0.0,
+                    tune: e.tune, roll: 0.0, pitch: 0.0, loft: false, drift: 0.0, kick_t: 0.0, strike: 0.0, sus: 0.0, sus_v: 0.0, slip: 0.0, lost: [0.0; 4], skill: e.skill, lane: rng.range(-0.75, 0.75), seek: rng.next(),
+                    rng: Rng(seed.wrapping_add(i as u32 * 7919) | 1),
+                }
+            })
+            .collect::<Vec<_>>();
+        let order = (0..ships.len()).collect();
+        Race { track, mode, laps, level, ships, time: -4.0, events: vec![], order, count: 4, lag: 0.0 }
+    }
+
+    /// Fliegender Start, für Titelbild und Tests.
+    pub fn rolling(&mut self, t: f32) {
+        self.time = 0.0;
+        self.count = 0;
+        let n = (t / DT) as usize;
+        for _ in 0..n {
+            self.step(&[Input::default(); 2], true);
+        }
+        self.events.clear();
+    }
+
+    pub fn pose(&self, i: usize) -> Pose {
+        let sh = &self.ships[i];
+        let hover = 0.55 + (self.time * 5.0 + i as f32).sin() * 0.05;
+        let (p, t, n, r) = {
+            let e = if sh.active() && self.time > 0.0 { self.lag } else { 0.0 };
+            surface(&self.track, sh.s + sh.vs * e, sh.x + sh.vx * e, sh.h + hover + sh.sus)
+        };
+        let (sy, cy) = sh.yaw.sin_cos();
+        let flat = (t * cy + r * sy).normalize();
+        // Nase: im Flug gesteuert, am Boden durch die Federung bewegt
+        let nose = sh.pitch * 0.34 - sh.sus_v.clamp(-6.0, 6.0) * 0.012;
+        let fwd = (flat * nose.cos() + n * nose.sin()).normalize();
+        let mut right = flat.cross(n).normalize();
+        let mut up = right.cross(fwd).normalize();
+        let mut roll = sh.roll;
+        if sh.spin_t > 0.0 {
+            // Drehangriff: um die Hochachse
+            let a = (1.0 - sh.spin_t / 0.75) * TAU * 2.0;
+            let f2 = fwd * a.cos() + right * a.sin();
+            let r2 = f2.cross(n).normalize();
+            return Pose { pos: p + sh.fall_off, fwd: f2, up: n, right: r2 };
+        }
+        if sh.state == State::Falling {
+            roll += sh.gone_t * 3.5;
+        }
+        let (s, c) = roll.sin_cos();
+        let r2 = right * c - up * s;
+        up = up * c + right * s;
+        right = r2;
+        Pose { pos: p + sh.fall_off, fwd, up, right }
+    }
+
+    pub fn update_order(&mut self) {
+        let len = self.track.len;
+        let ships = &self.ships;
+        self.order.sort_by(|&a, &b| {
+            let key = |i: usize| -> (i32, f32) {
+                let s = &ships[i];
+                match (s.finish, s.state) {
+                    (Some(t), _) => (0, t),
+                    (None, State::Racing) => (1, -s.progress(len)),
+                    _ => (2, -s.gone_t),
+                }
+            };
+            let (ka, kb) = (key(a), key(b));
+            ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+        });
+        for (p, &i) in self.order.iter().enumerate() {
+            self.ships[i].place = p + 1;
+        }
+    }
+
+    pub fn step(&mut self, human: &[Input; 2], auto: bool) {
+        self.time += DT;
+        if self.count > 0 || self.time < 0.02 {
+            let c = (-self.time).ceil() as i32;
+            if c < self.count {
+                self.count = c.max(0);
+                if c <= 3 {
+                    self.events.push(Event::Countdown(c.max(0)));
+                }
+            }
+        }
+        let go = self.time >= 0.0;
+        let n = self.ships.len();
+        let lead = self.ships.iter().filter(|s| s.human.is_some()).map(|s| s.progress(self.track.len)).fold(f32::MIN, f32::max);
+        for i in 0..n {
+            let inp = match self.ships[i].human {
+                Some(h) if !auto && self.ships[i].finish.is_none() => human[h.min(1)],
+                _ => self.think(i),
+            };
+            self.drive(i, inp, go, lead);
+        }
+        self.collide();
+        self.update_order();
+    }
+
+    fn think(&mut self, i: usize) -> Input {
+        let tr = self.track.clone();
+        let me = &self.ships[i];
+        let v = me.vs.max(60.0);
+        let here = tr.at(me.s);
+        let closed = here.k.abs() * here.half > PI * 0.97;
+        let lim = here.half - 3.2;
+        // Kurvenlage voraus
+        let mut bend = 0.0;
+        for d in [0.25f32, 0.5, 0.8, 1.15] {
+            let a = tr.at(me.s + v * d);
+            bend += a.kv.dot(a.r) * 0.25;
+        }
+        let narrow = tr.at(me.s + v * 0.5).half.min(here.half) - 3.4;
+        let mut want = (bend * 1500.0).clamp(-0.6, 0.6) * narrow + me.lane * narrow * 0.55;
+        // Felder ansteuern oder meiden
+        for p in &tr.pads {
+            let d = (p.s + p.len * 0.5 - me.s).rem_euclid(tr.len);
+            if d < v * 1.1 {
+                match p.kind {
+                    PadKind::Boost if me.seek < 0.35 + 0.5 * me.skill => want = p.x + me.lane * 2.0,
+                    PadKind::Charge if me.energy < 72.0 => want = p.x + me.lane * 3.0,
+                    PadKind::Rough | PadKind::Slick if (want - p.x).abs() < p.half + 2.0 => {
+                        want = p.x + (p.half + 3.0) * if p.x > 0.0 { -1.0 } else { 1.0 };
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Überholen
+        let mut block = 0.0f32;
+        let mut ram = 0.0;
+        for (j, o) in self.ships.iter().enumerate() {
+            if j == i || !o.active() {
+                continue;
+            }
+            let d = tr.delta(me.s, o.s);
+            let dx = o.x - me.x;
+            if d > 0.0 && d < 55.0 && dx.abs() < 4.6 && o.vs < me.vs + 6.0 {
+                block += if dx >= 0.0 { -1.0 } else { 1.0 } * (1.0 - d / 60.0);
+            }
+            if d.abs() < 5.0 && dx.abs() < 7.5 && dx.abs() > 2.0 && me.ram_t <= 0.0 && me.cool <= 0.0 && (me.seek > 0.45 || o.human.is_some() && me.seek > 0.25) {
+                ram = dx.signum();
+            }
+        }
+        // Drehangriff, wenn es links und rechts eng wird
+        let crowd = self.ships.iter().enumerate().filter(|(j, o)| *j != i && o.active() && tr.delta(me.s, o.s).abs() < 6.5 && (o.x - me.x).abs() < 5.5).count();
+        let wild = me.seek + 0.12 * self.level as f32;
+        let spin = crowd >= if wild > 0.8 { 1 } else { 2 } && me.cool <= 0.0 && me.energy > 35.0;
+        want = (want + block * 7.0).clamp(-narrow.max(1.0), narrow.max(1.0));
+        // Weg um die Insel wählen und dabei bleiben
+        for d in [0.0f32, 0.3, 0.6, 0.9, 1.2] {
+            let a = tr.at(me.s + v * d);
+            if a.isle > 0.3 {
+                let to_pad = tr.pads.iter().find(|p| {
+                    let q = (p.s - me.s).rem_euclid(tr.len);
+                    q < v * 2.2 && matches!(p.kind, PadKind::Charge) && me.energy < 65.0
+                });
+                let side = if here.isle > 0.3 { me.x.signum() } else if let Some(p) = to_pad { p.x.signum() } else { me.lane.signum() };
+                let inner = a.isle.max(5.0) + 3.4;
+                want = side * (want * side).clamp(inner, (a.half - 3.4).max(inner));
+                break;
+            }
+        }
+        if closed {
+            want = me.lane * here.half * 0.5 + block * 7.0;
+        }
+        let a = tr.at(me.s + v * 0.06);
+        let (_, _, rr) = cross(a.k, me.x);
+        let kg = a.kv.dot(a.r * rr.0 + a.u * rr.1);
+        let ang = ((want - me.x) / (v * 0.42)).clamp(-0.3, 0.3);
+        let drift = me.vx / v;
+        let steer = (ang - me.yaw * 0.55 - drift * 0.45) * 5.5 + kg * me.vs / turn_rate(me.vs);
+        let sharp = (kg * me.vs / turn_rate(me.vs)).abs();
+        // vorausschauend vom Gas, wenn die nächste Kurve zu eng fürs Tempo ist
+        let soon = [0.35f32, 0.6, 0.85].iter().map(|d| { let a = tr.at(me.s + v * d); if a.k.abs() * a.half > 1.5 { 0.0 } else { (a.kv.dot(a.r) * v / turn_rate(v)).abs() } }).fold(0.0, f32::max);
+        let edge = me.x.abs() > lim && !closed;
+        // kurz vor einem Ladefeld darf es mehr sein
+        let refill = tr.pads.iter().any(|p| p.kind == PadKind::Charge && (p.s - me.s).rem_euclid(tr.len) < 1500.0);
+        let keep = if refill { 26.0 } else { 50.0 - 14.0 * me.skill };
+        let air = me.h > 0.4;
+        let level = self.level as f32;
+        let me = &mut self.ships[i];
+        let dice = me.rng.next();
+        Input {
+            steer: steer.clamp(-1.0, 1.0),
+            gas: if sharp.max(soon) > 1.10 && !air { 0.35 } else { 1.0 },
+            brake: sharp > 1.55 && !air,
+            boost: me.lap > 1 && me.energy > keep && sharp < 0.35 && !edge && dice < 0.004 + 0.008 * me.skill,
+            lean: if steer.abs() > 0.92 && sharp > 0.5 { steer.signum() } else { 0.0 },
+            ram: if dice < 0.008 + 0.004 * level { ram } else { 0.0 },
+            spin: spin && dice > 0.9988 - 0.0008 * level,
+            pitch: if air && me.vh < 0.0 && me.h < 3.0 { 0.8 } else { 0.0 },
+        }
+    }
+
+    fn drive(&mut self, i: usize, inp: Input, go: bool, lead: f32) {
+        let tr = self.track.clone();
+        let time = self.time;
+        let level = self.level;
+        let mut draft = false;
+        {
+            let me = &self.ships[i];
+            for (j, o) in self.ships.iter().enumerate() {
+                if j != i && o.active() {
+                    let d = tr.delta(me.s, o.s);
+                    draft |= d > 5.0 && d < 55.0 && (o.x - me.x).abs() < 3.0 && me.vs > 150.0;
+                }
+            }
+        }
+        let laps = self.laps;
+        let mode = self.mode;
+        let ev = &mut self.events;
+        let sh = &mut self.ships[i];
+        let c = &CRAFTS[sh.craft];
+        match sh.state {
+            State::Out => {
+                sh.gone_t += DT;
+                return;
+            }
+            State::Falling => {
+                sh.gone_t += DT;
+                sh.fall_v.y -= 60.0 * DT;
+                sh.fall_off += sh.fall_v * DT;
+                if sh.gone_t > 1.5 {
+                    sh.state = State::Out;
+                    sh.energy = 0.0;
+                    ev.push(Event::Explode(i, surface(&tr, sh.s, sh.x, sh.h).0 + sh.fall_off));
+                }
+                return;
+            }
+            State::Racing => {}
+        }
+        sh.gas = if go { inp.gas } else { inp.gas * (0.5 + 0.5 * (time * 9.0).sin().abs()) };
+        for t in [&mut sh.boost_t, &mut sh.pad_t, &mut sh.ram_t, &mut sh.spin_t, &mut sh.cool, &mut sh.rail_cd, &mut sh.kick_t, &mut sh.strike] {
+            *t = (*t - DT).max(0.0);
+        }
+        sh.draft = draft;
+        if !go {
+            sh.steer += (inp.steer - sh.steer) * 8.0 * DT;
+            return;
+        }
+
+        let a = tr.at(sh.s);
+        let (off, nn, rr) = cross(a.k, sh.x);
+        let rw = a.r * rr.0 + a.u * rr.1;
+        let nw = a.r * nn.0 + a.u * nn.1;
+        let kg = a.kv.dot(rw);
+        let kn = a.kv.dot(nw);
+        let stretch = (1.0 - a.kv.dot(a.r * off.0 + a.u * off.1)).max(0.4);
+        let air = sh.h > 0.4;
+        let pad = if air { None } else { tr.pad_at(sh.s, sh.x) };
+
+        // --- Aktionen
+        if inp.boost && sh.boost_t <= 0.0 && sh.lap > 1 && sh.energy > BOOST_COST + 1.0 && sh.finish.is_none() {
+            sh.boost_t = 1.15 + 0.35 * c.boost;
+            sh.energy -= BOOST_COST;
+            sh.lost[0] += BOOST_COST;
+            ev.push(Event::Boost(i));
+        }
+        if inp.ram != 0.0 && sh.cool <= 0.0 && !air {
+            sh.ram_t = 0.32;
+            sh.ram_dir = inp.ram;
+            sh.cool = 0.75;
+            sh.vx += inp.ram * 26.0;
+            ev.push(Event::Ram(i));
+        }
+        if inp.spin && sh.cool <= 0.0 {
+            sh.spin_t = 0.75;
+            sh.cool = 1.6;
+            ev.push(Event::Ram(i));
+        }
+
+        // --- Lenken
+        // schwere Gleiter lenken spürbar träger ein
+        let resp = if sh.human.is_some() { 10.5 - 4.0 * ((c.weight as f32 - 900.0) / 1200.0).clamp(0.0, 1.0) } else { 14.0 };
+        sh.steer += (inp.steer - sh.steer) * resp * DT;
+        let mut rate = sh.steer * turn_rate(sh.vs) * (0.94 + 0.12 * c.grip);
+        let leaning = inp.lean != 0.0;
+        if leaning {
+            // Luftbremse: zieht die Nase kräftig herum
+            rate += inp.lean * if inp.lean * sh.steer > 0.05 { 0.95 } else { 0.45 };
+        }
+        if air {
+            rate *= 0.55;
+        }
+        let ds = sh.vs * DT / stretch;
+        let turn = kg * ds;
+        sh.yaw += rate * DT - turn;
+        sh.yaw -= sh.yaw * 0.9 * DT * (1.0 - sh.steer.abs()).max(0.0);
+        sh.yaw = sh.yaw.clamp(-0.9, 0.9);
+        // Geschwindigkeit bleibt im Raum erhalten, das Streckensystem dreht sich
+        let (vs, vx) = (sh.vs, sh.vx);
+        sh.vs = vs + vx * turn;
+        sh.vx = vx - vs * turn;
+
+        // --- Antrieb
+        let boosting = sh.boost_t > 0.0;
+        let padded = sh.pad_t > 0.0;
+        let mut top = 252.0 + 26.0 * sh.tune - 0.004 * (c.weight as f32 - 1300.0) * 0.5;
+        let mut acc = 0.62 - 0.26 * sh.tune - 0.00006 * (c.weight as f32 - 1300.0);
+        let kick = 58.0 + 32.0 * c.boost;
+        if boosting {
+            top += kick;
+            acc = 1.7;
+        }
+        if padded {
+            top += if boosting { 28.0 } else { 80.0 };
+            acc = 2.2;
+        }
+        if draft {
+            top += 14.0;
+        }
+        if sh.kick_t > 0.0 {
+            top += 34.0;
+            acc = acc.max(1.5);
+        }
+        if sh.human.is_none() || sh.finish.is_some() {
+            let base = [0.905, 0.955, 1.0][level.min(2)];
+            top *= base + 0.045 * sh.skill;
+            if lead > f32::MIN && mode != Mode::Time {
+                let gap = lead - sh.progress(tr.len);
+                top *= 1.0 + (gap / 9000.0).clamp(-0.05, 0.045);
+            }
+            if sh.finish.is_some() {
+                top *= 0.8;
+            }
+        }
+        if pad == Some(PadKind::Rough) && !boosting {
+            top *= 0.6;
+            if sh.vs > top {
+                sh.vs -= (sh.vs - top) * 1.6 * DT;
+            }
+        }
+        let (sy, cy) = sh.yaw.sin_cos();
+        let fwd = sh.vs * cy + sh.vx * sy;
+        let mut slip = -sh.vs * sy + sh.vx * cy;
+        let mut nf = fwd;
+        let target = top * inp.gas;
+        if nf < target {
+            nf += (target - nf) * acc * DT;
+        } else {
+            nf -= (nf - target) * if inp.gas > 0.5 { 0.75 } else { 0.42 } * DT;
+        }
+        if inp.brake && !air {
+            nf -= (95.0 + nf * 0.5) * DT;
+        }
+        if leaning && !air {
+            nf -= nf * 0.045 * DT;
+        }
+        if air {
+            // Nase runter holt Tempo, Nase hoch kostet welches
+            nf -= sh.pitch * if sh.pitch > 0.0 { 9.0 } else { 16.0 } * DT;
+        }
+        nf = nf.max(0.0) - 14.0 * a.t.y * DT;
+        // Haftung: Querbewegung wird in Vortrieb umgelenkt
+        let mut grip = 3.4 + 3.4 * c.grip;
+        if leaning {
+            grip *= 0.55;
+        }
+        if pad == Some(PadKind::Slick) {
+            grip *= 0.22;
+        }
+        if air {
+            grip *= 0.12;
+        }
+        if sh.ram_t > 0.0 {
+            grip *= 0.3;
+        }
+        let old = slip * slip;
+        slip *= (-grip * DT).exp();
+        sh.slip = slip;
+        // Drift sammeln, beim Loslassen in Schub verwandeln
+        if leaning && !air && slip.abs() > 14.0 && sh.vs > 120.0 {
+            sh.drift = (sh.drift + (slip.abs() / 38.0).min(1.2) * DT).min(1.3);
+        } else if !leaning || air {
+            if sh.drift > 0.4 && !air {
+                sh.kick_t = 0.35 + 0.55 * sh.drift;
+                ev.push(Event::Kick(i));
+            }
+            sh.drift = 0.0;
+        }
+        nf = (nf * nf + (old - slip * slip) * 0.72).max(0.0).sqrt();
+        sh.vs = nf * cy - slip * sy;
+        sh.vx = nf * sy + slip * cy;
+        sh.vs = sh.vs.clamp(-20.0, 430.0);
+
+        // --- Bewegung
+        sh.x += sh.vx * DT;
+        sh.s += sh.vs * DT / stretch;
+        if sh.s >= tr.len {
+            sh.s -= tr.len;
+            sh.lap += 1;
+            if sh.lap > 1 {
+                let lt = time - sh.lap_start;
+                let best = sh.laps.iter().all(|&l| lt < l);
+                sh.laps.push(lt);
+                sh.lap_start = time;
+                ev.push(Event::Lap(i, lt, best));
+                if sh.lap > laps && sh.finish.is_none() && mode != Mode::Knockout {
+                    sh.finish = Some(time);
+                    ev.push(Event::Finish(i));
+                }
+            } else {
+                sh.lap_start = time;
+            }
+        } else if sh.s < 0.0 {
+            sh.s += tr.len;
+            sh.lap -= 1;
+        }
+
+        // --- Höhe
+        let b = tr.at(sh.s);
+        if b.gap && !a.gap {
+            sh.vh = sh.vh.max(15.0);
+            sh.h = sh.h.max(0.05);
+            sh.loft = true;
+        }
+        if pad == Some(PadKind::Jump) && !sh.loft && sh.vs > 90.0 {
+            sh.vh = 12.0 + 0.045 * sh.vs;
+            sh.h = sh.h.max(0.05);
+            sh.loft = true;
+            ev.push(Event::Jump(i));
+        }
+        let pull = kn * sh.vs * sh.vs;
+        let flying = sh.h > 0.4;
+        let want = if flying { inp.pitch.clamp(-1.0, 1.0) } else { 0.0 };
+        sh.pitch += (want - sh.pitch) * if flying { 5.0 } else { 9.0 } * DT;
+        if sh.h > 0.0 || sh.vh > 0.0 || b.gap || pull < -MAGNET {
+            let over = b.gap || a.gap;
+            let g = if over { 30.0 } else if sh.loft { 36.0 } else { MAGNET };
+            // Gleiten oder Abtauchen
+            let g = if sh.h > 0.0 { g * (1.0 - 0.38 * sh.pitch.max(0.0) - 0.70 * sh.pitch.min(0.0)) } else { g };
+            let press = if over { 8.0 } else { 60.0 };
+            sh.vh += (-g - pull.clamp(-88.0, press)) * DT;
+            sh.h += sh.vh * DT;
+            if !b.gap && sh.h <= 0.0 {
+                if sh.h < -2.5 && a.gap {
+                    // Kante verfehlt
+                    fall(sh, i, ev, a.t * sh.vs * 0.25 - Vec3::Y * 20.0);
+                    return;
+                }
+                if sh.vh < -9.0 {
+                    let clean = sh.pitch > 0.3;
+                    if clean {
+                        sh.kick_t = sh.kick_t.max(0.55);
+                    } else if sh.vh < -16.0 {
+                        sh.vs *= 1.0 - (0.0022 * -sh.vh).min(0.08) * (1.0 - 1.5 * sh.pitch.min(0.0));
+                    }
+                    ev.push(Event::Land(i, clean));
+                }
+                sh.sus_v = sh.vh * 0.32;
+                sh.h = 0.0;
+                sh.vh = 0.0;
+                sh.loft = false;
+            }
+            if b.gap && sh.h < -9.0 {
+                fall(sh, i, ev, a.t * sh.vs * 0.3 - Vec3::Y * 20.0);
+                return;
+            }
+            sh.h = sh.h.min(16.0);
+        }
+        // Luftkissen federt: Senken drücken es zusammen, Kuppen entlasten es
+        let load = if sh.h > 0.0 { 0.0 } else { pull.clamp(-60.0, 90.0) };
+        sh.sus_v += (-170.0 * sh.sus - 13.0 * sh.sus_v - 0.75 * load) * DT;
+        sh.sus = (sh.sus + sh.sus_v * DT).clamp(-0.42, 0.6);
+
+        // --- Rand
+        let closed = b.k.abs() * b.half > PI * 0.97;
+        if closed {
+            let w = 2.0 * b.half;
+            if sh.x > b.half {
+                sh.x -= w;
+            } else if sh.x < -b.half {
+                sh.x += w;
+            }
+        } else {
+            let lim = b.half - 2.1;
+            let guard = b.rail || sh.human.is_none() || sh.finish.is_some() || b.k != 0.0;
+            if guard && sh.x.abs() > lim {
+                let side = sh.x.signum();
+                let hit = (sh.vx * side).max(0.0);
+                sh.x = lim * side;
+                if hit > 0.0 {
+                    sh.vx = -sh.vx * 0.42;
+                    sh.yaw -= sh.yaw * 0.35;
+                }
+                sh.vs *= 1.0 - (0.0006 + hit * 0.0011).min(0.09);
+                if hit > 4.0 && sh.rail_cd <= 0.0 {
+                    sh.rail_cd = 0.12;
+                    let dmg = (hit * 0.14).min(11.0) * (1.35 - 0.8 * c.armor);
+                    if sh.finish.is_none() && sh.human.is_some() {
+                        sh.energy -= dmg;
+                        sh.lost[1] += dmg;
+                    } else {
+                        sh.energy -= dmg * 0.2;
+                    }
+                    ev.push(Event::Rail(i, hit, surface(&tr, sh.s, sh.x + side * 1.8, 0.6).0));
+                }
+            } else if sh.x.abs() > b.half + 1.2 {
+                fall(sh, i, ev, a.t * sh.vs * 0.35 + rw * sh.vx - Vec3::Y * 8.0);
+                return;
+            }
+            // Mittelinsel
+            let wall = b.isle + 2.0;
+            if b.isle > 0.05 && sh.x.abs() < wall && sh.h < 3.0 {
+                let side = if sh.x == 0.0 { 1.0 } else { sh.x.signum() };
+                let hit = (-sh.vx * side).max(0.0);
+                sh.x = side * (sh.x.abs() + 34.0 * DT).min(wall).max(if b.isle > 1.5 { wall } else { 0.0 });
+                if hit > 0.0 {
+                    sh.vx = -sh.vx * 0.42;
+                    sh.yaw *= 0.65;
+                }
+                sh.vs *= 1.0 - (0.0006 + hit * 0.0011).min(0.09);
+                if hit > 4.0 && sh.rail_cd <= 0.0 {
+                    sh.rail_cd = 0.12;
+                    sh.energy -= (hit * 0.14).min(11.0) * (1.35 - 0.8 * c.armor) * if sh.human.is_some() && sh.finish.is_none() { 1.0 } else { 0.2 };
+                    ev.push(Event::Rail(i, hit, surface(&tr, sh.s, sh.x - side * 1.8, 0.8).0));
+                }
+            }
+        }
+
+        // --- Felder und Energie
+        sh.charge = pad == Some(PadKind::Charge);
+        if sh.charge {
+            sh.energy = (sh.energy + 46.0 * DT).min(100.0);
+        }
+        if pad == Some(PadKind::Boost) {
+            if sh.pad_t < 0.5 {
+                ev.push(Event::Pad(i, PadKind::Boost));
+            }
+            sh.pad_t = 0.75;
+        }
+        if sh.energy <= 0.0 && sh.finish.is_none() {
+            sh.energy = 0.0;
+            sh.state = State::Out;
+            sh.gone_t = 0.0;
+            ev.push(Event::Explode(i, surface(&tr, sh.s, sh.x, sh.h + 0.8).0));
+            if let Some((by, t)) = sh.last_hit {
+                if time - t < 3.0 {
+                    ev.push(Event::Ko(by, i));
+                    let k = &mut self.ships[by];
+                    k.kos += 1;
+                    k.energy = (k.energy + 25.0).min(100.0);
+                }
+            }
+            return;
+        }
+
+        // --- Neigung fürs Auge
+        let lean = -(sh.steer * 0.42 + sh.vx / 110.0 + inp.lean * 0.3).clamp(-0.95, 0.95) - sh.ram_t * sh.ram_dir * 1.4;
+        sh.roll += (-lean - sh.roll) * 7.0 * DT;
+    }
+
+    fn collide(&mut self) {
+        let n = self.ships.len();
+        let len = self.track.len;
+        let time = self.time;
+        for i in 0..n {
+            for j in i + 1..n {
+                let (a, b) = {
+                    let (l, r) = self.ships.split_at_mut(j);
+                    (&mut l[i], &mut r[0])
+                };
+                if !a.active() || !b.active() || (a.h - b.h).abs() > 3.0 {
+                    continue;
+                }
+                let mut d = b.s - a.s;
+                if d > len * 0.5 {
+                    d -= len;
+                } else if d < -len * 0.5 {
+                    d += len;
+                }
+                let dx = b.x - a.x;
+                if d.abs() > 6.2 || dx.abs() > 3.9 {
+                    continue;
+                }
+                let (wa, wb) = (CRAFTS[a.craft].weight as f32, CRAFTS[b.craft].weight as f32);
+                let (ma, mb) = (wb / (wa + wb), wa / (wa + wb));
+                let side = if dx.abs() < 0.05 { if i % 2 == 0 { 1.0 } else { -1.0 } } else { dx.signum() };
+                let (oy, ox) = (6.2 - d.abs(), 3.9 - dx.abs());
+                let mut force;
+                if ox < oy * 0.9 {
+                    // seitlicher Kontakt
+                    a.x -= side * ox * ma;
+                    b.x += side * ox * mb;
+                    let rel = (a.vx - b.vx) * side;
+                    force = rel.max(0.0);
+                    if rel > 0.0 {
+                        a.vx -= rel * side * 1.35 * ma;
+                        b.vx += rel * side * 1.35 * mb;
+                    }
+                } else {
+                    let front = d.signum();
+                    a.s -= front * oy * ma * 0.5;
+                    b.s += front * oy * mb * 0.5;
+                    let rel = (a.vs - b.vs) * front;
+                    force = rel.max(0.0) * 0.5;
+                    if rel > 0.0 {
+                        a.vs -= rel * front * 1.1 * ma;
+                        b.vs += rel * front * 1.1 * mb;
+                    }
+                    a.vx -= side * 3.0;
+                    b.vx += side * 3.0;
+                }
+                let hurt = |from: &Ship, to: &mut Ship, id: usize, dir: f32| {
+                    let npc = from.human.is_none() && to.human.is_none();
+                    let mut dmg = force * 0.10;
+                    let mut blow = 0.0;
+                    let fresh = from.strike <= 0.0;
+                    if fresh && from.ram_t > 0.0 && from.ram_dir * dir > 0.0 {
+                        blow += 18.0;
+                        to.vx += dir * 24.0;
+                    }
+                    if fresh && from.spin_t > 0.0 {
+                        blow += 14.0;
+                        to.vx += dir * 17.0;
+                    }
+                    if to.ram_t > 0.0 || to.spin_t > 0.0 {
+                        dmg *= 0.35;
+                        blow *= 0.35;
+                    }
+                    if npc {
+                        dmg *= 0.2;
+                        blow *= 0.35;
+                    } else if to.human.is_some() {
+                        // Gedränge soll wehtun, aber nicht das Rennen entscheiden
+                        dmg *= [0.15, 0.18, 0.24][self.level.min(2)];
+                        blow *= [0.26, 0.31, 0.40][self.level.min(2)];
+                        // nach einem Treffer kurz Luft lassen
+                        if to.last_hit.is_some_and(|(_, t)| time - t < 0.9) {
+                            blow = 0.0;
+                        }
+                    }
+                    dmg += blow;
+                    if dmg > 0.4 && to.finish.is_none() {
+                        let dmg = dmg * (1.45 - 0.9 * CRAFTS[to.craft].armor);
+                        to.energy -= dmg;
+                        to.lost[if blow > 0.0 { 3 } else { 2 }] += dmg;
+                        if blow > 0.0 || from.human.is_some() || npc || to.last_hit.is_none_or(|(_, t)| time - t > 0.9) {
+                            to.last_hit = Some((id, time));
+                        }
+                    }
+                    (dmg, blow)
+                };
+                let ((h1, b1), (h2, b2)) = (hurt(a, b, i, side), hurt(b, a, j, -side));
+                if b1 > 0.0 {
+                    a.strike = 0.35;
+                }
+                if b2 > 0.0 {
+                    b.strike = 0.35;
+                }
+                force = force.max((h1 + h2) * 2.0);
+                if h1 > 5.0 || h2 > 5.0 {
+                    a.ram_t = 0.0;
+                    b.ram_t = 0.0;
+                }
+                if force > 5.0 && a.rail_cd.min(b.rail_cd) <= 0.0 {
+                    a.rail_cd = 0.12;
+                    b.rail_cd = 0.12;
+                    let p = surface(&self.track, a.s, (a.x + b.x) * 0.5, a.h + 0.8).0;
+                    self.events.push(Event::Bump(i, j, force, p));
+                }
+            }
+        }
+    }
+}
+
+fn fall(sh: &mut Ship, i: usize, ev: &mut Vec<Event>, v: Vec3) {
+    sh.state = State::Falling;
+    sh.gone_t = 0.0;
+    sh.fall_off = Vec3::ZERO;
+    sh.fall_v = v;
+    ev.push(Event::Fall(i));
+}
+
+pub fn points(place: usize) -> u32 {
+    const P: [u32; 10] = [60, 52, 46, 41, 37, 34, 31, 29, 27, 25];
+    if place <= 10 { P[place.max(1) - 1] } else { (32u32).saturating_sub(place as u32).max(1).min(22) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::track;
+
+    fn each_track<T: Send>(f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+        std::thread::scope(|sc| {
+            let h: Vec<_> = (0..12).map(|i| { let f = &f; sc.spawn(move || f(i)) }).collect();
+            h.into_iter().map(|x| x.join().unwrap()).collect()
+        })
+    }
+
+    #[test]
+    fn full_field_finishes_every_track() {
+        let out = each_track(|i| {
+            let tr = Arc::new(track::track(i));
+            let grid: Vec<Entry> =
+                (0..30).map(|c| Entry { craft: c, human: None, tune: 0.5, skill: c as f32 / 29.0 }).collect();
+            let mut r = Race::new(tr.clone(), Mode::Single, 3, 1, &grid, 9);
+            r.time = 0.0;
+            let mut top = 0.0f32;
+            let mut n = [0usize; 7];
+            while r.time < 240.0 && r.ships.iter().any(|s| s.active() && s.finish.is_none()) {
+                r.step(&[Input::default(); 2], true);
+                top = top.max(r.ships.iter().map(|s| s.kmh()).fold(0.0, f32::max));
+                for e in r.events.drain(..) {
+                    n[match e { Event::Rail(..) => 0, Event::Boost(_) => 1, Event::Bump(..) => 2, Event::Ram(_) => 3, Event::Kick(_) => 4, Event::Land(..) => 5, _ => 6 }] += 1;
+                }
+            }
+            let fell = r.ships.iter().filter(|s| s.fall_off != Vec3::ZERO).count();
+            let done = r.ships.iter().filter(|s| s.finish.is_some()).count();
+            let times: Vec<f32> = r.order.iter().filter_map(|&k| r.ships[k].finish).collect();
+            let ok = r.ships.iter().all(|s| s.x.is_finite() && s.s.is_finite());
+            (done, ok, format!(
+                "{:15} im Ziel {:2}/30  Erster {:5.1}s  Letzter {:5.1}s  max {:4.0} km/h  Bande {:4} Boost {:3} Rempler {:4} Angriffe {:3} Driftschub {:3} Landungen {:3} Stürze {fell}",
+                tr.name, done, times.first().unwrap_or(&0.0), times.last().unwrap_or(&0.0), top, n[0], n[1], n[2], n[3], n[4], n[5]
+            ))
+        });
+        out.iter().for_each(|o| println!("{}", o.2));
+        assert!(out.iter().all(|o| o.0 >= 20 && o.1));
+    }
+
+    /// Ein Mensch im Feld, gefahren vom Autopiloten, mit vollem Schaden.
+    #[test]
+    fn player_survives() {
+        let out = each_track(|i| {
+            let tr = Arc::new(track::track(i));
+            let mut line = format!("{:15}", tr.name);
+            let mut dead = [0; 3];
+            for level in 0..3 {
+                let mut grid: Vec<Entry> = (1..30).map(|c| Entry { craft: c, human: None, tune: 0.5, skill: 1.0 - c as f32 / 32.0 }).collect();
+                grid.push(Entry { craft: 0, human: Some(0), tune: 0.5, skill: 0.6 });
+                let mut r = Race::new(tr.clone(), Mode::Cup, 3, level, &grid, 21);
+                r.time = 0.0;
+                while r.time < 240.0 && r.ships[29].active() && r.ships[29].finish.is_none() {
+                    r.step(&[Input::default(); 2], true);
+                    r.events.clear();
+                }
+                let me = &r.ships[29];
+                dead[level] += me.finish.is_none() as i32;
+                line += &format!("  | {level}: Platz {:2} E {:3.0} {:5.1}s", me.place, me.energy, me.finish.unwrap_or(0.0));
+                line += &format!(" {:3.0?}", me.lost);
+                if me.finish.is_none() {
+                    line += &format!(" AUS {} bei {:.2} Runde {} {}", if me.fall_off != Vec3::ZERO { "Sturz" } else { "Energie" }, me.s / tr.len, me.lap, if tr.at(me.s).rail { "" } else { "ohne Bande" });
+                }
+            }
+            (dead, line)
+        });
+        out.iter().for_each(|o| println!("{}", o.1));
+        // Novize soll fast immer ankommen, Meister darf wehtun
+        let dead = [0, 1, 2].map(|l| out.iter().map(|o| o.0[l]).sum::<i32>());
+        println!("Ausfälle je Stufe {dead:?}");
+        assert!(dead[0] <= 1 && dead[1] <= 3 && dead[2] <= 5, "{dead:?}");
+    }
+
+    /// Driften und Fliegen müssen sich lohnen.
+    #[test]
+    fn skills_pay_off() {
+        let tr = Arc::new(track::track(0));
+        let run = |f: &dyn Fn(&Ship, f32) -> Input, secs: f32| {
+            let mut r = Race::new(tr.clone(), Mode::Time, 3, 1, &[Entry { craft: 0, human: Some(0), tune: 0.5, skill: 0.5 }], 3);
+            r.time = 0.0;
+            let mut ev = vec![];
+            for _ in 0..(secs / DT) as usize {
+                let i = f(&r.ships[0], r.time);
+                r.step(&[i; 2], false);
+                ev.append(&mut r.events);
+            }
+            (r.ships.remove(0), ev)
+        };
+        // Luftbremse dreht enger als Lenken allein
+        let base = Input { gas: 1.0, steer: 1.0, ..Default::default() };
+        let (a, _) = run(&|_, t| if t > 3.0 { base } else { Input { gas: 1.0, ..Default::default() } }, 3.4);
+        let (b, _) = run(&|_, t| if t > 3.0 { Input { lean: 1.0, ..base } } else { Input { gas: 1.0, ..Default::default() } }, 3.4);
+        println!("Gierwinkel ohne/mit Luftbremse {:.2} {:.2}", a.yaw, b.yaw);
+        assert!(b.yaw > a.yaw * 1.2);
+        // Nase hoch fliegt länger als Nase runter
+        let air = |p: f32| {
+            let (s, _) = run(&|s, _| Input { gas: 1.0, pitch: p, steer: (-s.x * 0.05 - s.yaw * 2.0).clamp(-1.0, 1.0), ..Default::default() }, 0.0);
+            let mut r = Race::new(tr.clone(), Mode::Time, 3, 1, &[Entry { craft: 0, human: Some(0), tune: 0.5, skill: 0.5 }], 3);
+            r.time = 0.0;
+            r.ships[0] = s;
+            (r.ships[0].vs, r.ships[0].s, r.ships[0].h, r.ships[0].vh, r.ships[0].loft) = (240.0, 60.0, 0.5, 22.0, true);
+            let mut t = 0.0;
+            while r.ships[0].h > 0.0 && t < 6.0 {
+                r.step(&[Input { gas: 1.0, pitch: p, ..Default::default() }; 2], false);
+                t += DT;
+            }
+            t
+        };
+        println!("Flugzeit hoch {:.2}s, neutral {:.2}s, runter {:.2}s", air(1.0), air(0.0), air(-1.0));
+        assert!(air(1.0) > air(0.0) * 1.15 && air(-1.0) < air(0.0) * 0.9);
+    }
+}
