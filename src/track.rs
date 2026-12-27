@@ -635,7 +635,7 @@ pub fn env_name(e: Env) -> &'static str {
 }
 
 pub const CUPS: [(&str, &str); 3] =
-    [("Kiesel-Cup", "Zum Warmfahren"), ("Prisma-Cup", "Loopings und Röhren"), ("Orkan-Cup", "Für Schwindelfreie")];
+    [("Kiesel-Cup", "Leicht"), ("Prisma-Cup", "Mittel"), ("Orkan-Cup", "Schwer")];
 
 pub static TRACKS: [TrackDef; 12] = [
     // ---- Kiesel-Cup

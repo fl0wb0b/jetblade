@@ -1,6 +1,6 @@
 # Jetblade
 
-Ein schnelles Zukunfts-Rennspiel für Mac und Windows: 30 Gleiter, 12 Strecken in 7 Welten, Cups, Zeitfahren, Abräumer-Modus und Duell zu zweit an einem Bildschirm.
+Rennspiel mit Schwebegleitern für Mac und Windows. Allein, im Cup oder zu zweit an einem Bildschirm.
 
 ![Titelbild von Jetblade](docs/titel.jpg)
 

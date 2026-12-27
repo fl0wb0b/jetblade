@@ -735,8 +735,8 @@ impl App {
                     if lap <= laps || r.mode == Mode::Knockout {
                         let last = lap == laps && r.mode != Mode::Knockout;
                         self.audio.play(if last { Sfx::Final } else { Sfx::Lap }, 1.0, 0.0);
-                        let head = if last { "Letzte Runde" } else if lap == 2 { "Boost ist frei" } else { "Weiter so" };
-                        self.note(h, head, sub, if last { GOLD } else { MINT });
+                        let head = if last { "Letzte Runde".into() } else if lap == 2 { "Boost ist frei".into() } else { format!("Runde {lap}") };
+                        self.note(h, &head, sub, if last { GOLD } else { MINT });
                     }
                 }
             }
@@ -845,7 +845,7 @@ impl App {
             c.fwd = c.fwd.lerp(heading, k).normalize();
             c.up = c.up.lerp(n, k).normalize();
             let boost = s.boost_t > 0.0 || s.pad_t > 0.0;
-            let (back, high, pitch) = [(8.6, 3.0, 0.10), (12.5, 4.6, 0.14), (-1.2, 1.35, 0.0)][self.save.cam.min(2)];
+            let (back, high) = [(8.6, 3.0), (12.5, 4.6), (-1.2, 1.35)][self.save.cam.min(2)];
             let back = if back > 0.0 { back + 1.4 * sp } else { back };
             // Die Verfolgerkamera wippt nicht mit, wenn sich der Gleiter in die Kurve legt
             let base = if back > 0.0 { p.pos - p.shove } else { p.pos } - c.up * 0.4;
@@ -854,8 +854,6 @@ impl App {
             let f = 68.0 + 13.0 * sp + if boost { 11.0 } else { 0.0 };
             c.fov += (f - c.fov) * if c.fresh { 1.0 } else { (4.0 * dt).min(1.0) };
             c.fresh = false;
-            // Blick leicht nach unten, ohne die Glättung zu verändern
-            let _ = pitch;
         }
     }
 
@@ -1153,18 +1151,17 @@ impl App {
         k.fade_x(Rect::from_min_max(full.min, pos2(full.left() + 760.0 * z, full.bottom())), a(INK, 0.9), a(INK, 0.0));
         let x = full.left() + 56.0 * z;
         k.slant(pos2(x, full.top() + 34.0 * z), Align2::LEFT_TOP, "Jetblade", W::Black, 128.0, PAPER);
-        k.text(pos2(x + 4.0 * z, full.top() + 184.0 * z), Align2::LEFT_TOP, "30 Gleiter. 12 Strecken. 1.300 km/h.", W::Medium, 27.0, PAPER);
         let items = ["Cup fahren", "Einzelrennen", "Zeitfahren", "Abräumer", "Duell zu zweit", "Bestzeiten", "Einstellungen", "Steuerung", "Beenden"].map(String::from);
         let info = [
-            "Vier Strecken, Punkte nach jedem Lauf. Drei Ersatzgleiter.",
-            "Eine Strecke deiner Wahl oder eine frisch gewürfelte.",
-            "Allein gegen die Uhr und gegen den Geist deiner Bestzeit.",
-            "150 Sekunden: Schalte so viele Gegner aus, wie du kannst.",
-            "Geteilter Bildschirm, 28 Gegner dazu.",
-            "Deine schnellsten Rennen und Runden.",
-            "Lautstärke, Grafik, Vollbild.",
-            "Tasten und Gamepad auf einen Blick.",
-            "Zurück zum Schreibtisch.",
+            "Vier Rennen mit Punktewertung",
+            "Strecke selbst wählen oder zufällig",
+            "Ohne Gegner, gegen deine Bestzeit",
+            "In 150 Sekunden möglichst viele Gegner ausschalten",
+            "Zwei Spieler, geteilter Bildschirm",
+            "",
+            "",
+            "",
+            "",
         ];
         let hit = self.list(ctx, k, pos2(x - 14.0 * z, full.top() + 232.0 * z), 380.0, &items, n, 41.0);
         self.main_sel = self.sel;
@@ -1370,7 +1367,7 @@ impl App {
                 ok |= click;
                 let on = self.sel == 12;
                 k.skew(r, if on { RED } else { a(INK, 0.75) });
-                k.text(r.center(), Align2::CENTER_CENTER, "Zufallsstrecke: jedes Mal neu gewürfelt", W::Bold, 28.0, if on { INK } else { PAPER });
+                k.text(r.center(), Align2::CENTER_CENTER, "Zufallsstrecke", W::Bold, 28.0, if on { INK } else { PAPER });
             }
         }
         self.course = self.sel;

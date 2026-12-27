@@ -1,6 +1,6 @@
 //! Die 30 Gleiter: Werte und selbst erzeugte 3D-Formen.
 use glam::{Vec2, Vec3};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 /// pos3 normal3 uv2 farbe3 material1
 #[repr(C)]
@@ -408,6 +408,5 @@ pub fn build(c: &Craft) -> CraftMesh {
     for s in [-1.0f32, 1.0] {
         m.quad(v(s * 0.5 - 0.12, 0.08, -1.6), v(s * 0.5 + 0.12, 0.08, -1.6), v(s * 0.5 + 0.12, 0.08, 1.4), v(s * 0.5 - 0.12, 0.08, 1.4), glow * 0.35, M_GLOW);
     }
-    let _ = PI;
     CraftMesh { mesh: m, nozzles: noz }
 }
