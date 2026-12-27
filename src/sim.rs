@@ -6,6 +6,13 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 pub const DT: f32 = 1.0 / 120.0;
+/// Bei gewöhnlichen Bildaussetzern aufholen, bei langen Hängern begrenzen.
+pub const MAX_FRAME_TIME: f32 = 0.25;
+
+/// Echte Bilddauer für die Physik; die Bildanimation darf separat begrenzt werden.
+pub fn simulation_delta(dt: f32) -> f32 {
+    if dt.is_finite() { dt.clamp(0.0, MAX_FRAME_TIME) } else { 0.0 }
+}
 const MAGNET: f32 = 62.0;
 /// Boost kostet Energie und geht nur, wenn genug da ist.
 pub const BOOST_COST: f32 = 14.0;
@@ -93,7 +100,7 @@ pub struct Ship {
     pub gone_t: f32,
     pub fall_off: Vec3,
     pub fall_v: Vec3,
-    pub lap_start: f32,
+    pub lap_start: f32, // negativ, bis die Startlinie erstmals überfahren wurde
     pub laps: Vec<f32>,
     pub finish: Option<f32>,
     pub place: usize,
@@ -208,7 +215,7 @@ impl Race {
                     craft: e.craft, human: e.human, s, lap: 0, x, h: 0.0, vh: 0.0, yaw: 0.0, vs: 0.0, vx: 0.0,
                     steer: 0.0, energy: 100.0, boost_t: 0.0, pad_t: 0.0, ram_t: 0.0, ram_dir: 0.0, spin_t: 0.0, cool: 0.0,
                     charge: false, draft: false, state: State::Racing, gone_t: 0.0, fall_off: Vec3::ZERO, fall_v: Vec3::ZERO,
-                    lap_start: 0.0, laps: vec![], finish: None, place: i + 1, kos: 0, last_hit: None, rail_cd: 0.0, gas: 0.0,
+                    lap_start: -1.0, laps: vec![], finish: None, place: i + 1, kos: 0, last_hit: None, rail_cd: 0.0, gas: 0.0,
                     tune: e.tune, roll: 0.0, pitch: 0.0, loft: false, drift: 0.0, kick_t: 0.0, strike: 0.0, sus: 0.0, sus_v: 0.0, slip: 0.0, lost: [0.0; 4], skill: e.skill, lane: rng.range(-0.75, 0.75), seek: rng.next(),
                     rng: Rng(seed.wrapping_add(i as u32 * 7919) | 1),
                 }
@@ -309,7 +316,7 @@ impl Race {
                 match (s.finish, s.state) {
                     (Some(t), _) => (0, t),
                     (None, State::Racing) => (1, -s.progress(len)),
-                    _ => (2, -s.gone_t),
+                    _ => (2, s.gone_t),
                 }
             };
             let (ka, kb) = (key(a), key(b));
@@ -335,9 +342,13 @@ impl Race {
         let n = self.ships.len();
         let lead = self.ships.iter().filter(|s| s.human.is_some()).map(|s| s.progress(self.track.len)).fold(f32::MIN, f32::max);
         for i in 0..n {
-            let inp = match self.ships[i].human {
-                Some(h) if !auto && self.ships[i].finish.is_none() => human[h.min(1)],
-                _ => self.think(i),
+            let inp = if !self.ships[i].active() {
+                Input::default()
+            } else {
+                match self.ships[i].human {
+                    Some(h) if !auto && self.ships[i].finish.is_none() => human[h.min(1)],
+                    _ => self.think(i),
+                }
             };
             self.drive(i, inp, go, lead);
         }
@@ -449,7 +460,7 @@ impl Race {
         {
             let me = &self.ships[i];
             for (j, o) in self.ships.iter().enumerate() {
-                if j != i && o.active() {
+                if me.active() && j != i && o.active() {
                     let d = tr.delta(me.s, o.s);
                     draft |= d > 5.0 && d < 55.0 && (o.x - me.x).abs() < 3.0 && me.vs > 150.0;
                 }
@@ -634,23 +645,16 @@ impl Race {
 
         // --- Bewegung
         sh.x += sh.vx * DT;
-        sh.s += sh.vs * DT / stretch;
+        let old_s = sh.s;
+        let advance = sh.vs * DT / stretch;
+        sh.s += advance;
         if sh.s >= tr.len {
+            // Der Linienübertritt liegt zwischen zwei Physik-Ticks. So werden
+            // auch Gleiter unterschieden, die im selben Tick ins Ziel kommen.
+            let fraction = if advance > 0.0 { ((tr.len - old_s) / advance).clamp(0.0, 1.0) } else { 1.0 };
             sh.s -= tr.len;
             sh.lap += 1;
-            if sh.lap > 1 {
-                let lt = time - sh.lap_start;
-                let best = sh.laps.iter().all(|&l| lt < l);
-                sh.laps.push(lt);
-                sh.lap_start = time;
-                ev.push(Event::Lap(i, lt, best));
-                if sh.lap > laps && sh.finish.is_none() && mode != Mode::Knockout {
-                    sh.finish = Some(time);
-                    ev.push(Event::Finish(i));
-                }
-            } else {
-                sh.lap_start = time;
-            }
+            register_crossing(sh, i, (time - DT + fraction * DT).max(0.0), laps, mode, ev);
         } else if sh.s < 0.0 {
             sh.s += tr.len;
             sh.lap -= 1;
@@ -913,6 +917,33 @@ impl Race {
     }
 }
 
+/// Eine Runde zählt nur bei neuem Fortschritt. Wer über die Ziellinie
+/// zurückrutscht und erneut vorwärts fährt, erzeugt keine Phantom-Bestzeit.
+fn register_crossing(sh: &mut Ship, i: usize, time: f32, laps: i32, mode: Mode, ev: &mut Vec<Event>) {
+    if sh.finish.is_some() {
+        return;
+    }
+    if sh.lap == 1 && sh.lap_start < 0.0 {
+        sh.lap_start = time;
+    } else if sh.lap > 1 && sh.lap_start >= 0.0 && sh.lap as usize == sh.laps.len() + 2 {
+        let lt = time - sh.lap_start;
+        let best = sh.laps.iter().all(|&l| lt < l);
+        sh.laps.push(lt);
+        sh.lap_start = time;
+        ev.push(Event::Lap(i, lt, best));
+        if sh.lap > laps && mode != Mode::Knockout {
+            sh.finish = Some(time);
+            ev.push(Event::Finish(i));
+        }
+    }
+}
+
+/// Begrenze zuerst die KI, damit jeder menschliche Spieler erhalten bleibt.
+pub fn append_players(grid: &mut Vec<Entry>, players: Vec<Entry>) {
+    grid.truncate(CRAFTS.len().saturating_sub(players.len()));
+    grid.extend(players);
+}
+
 fn fall(sh: &mut Ship, i: usize, ev: &mut Vec<Event>, v: Vec3) {
     sh.state = State::Falling;
     sh.gone_t = 0.0;
@@ -930,6 +961,63 @@ pub fn points(place: usize) -> u32 {
 mod tests {
     use super::*;
     use crate::track;
+
+    #[test]
+    fn duplicate_craft_in_duel_keeps_both_players() {
+        let mut grid: Vec<_> = (1..30).map(|craft| Entry { craft, human: None, tune: 0.5, skill: 0.5 }).collect();
+        append_players(&mut grid, (0..2).map(|h| Entry { craft: 0, human: Some(h), tune: 0.5, skill: 0.5 }).collect());
+        assert_eq!(grid.len(), 30);
+        assert!(grid.iter().any(|e| e.human == Some(0)));
+        assert!(grid.iter().any(|e| e.human == Some(1)));
+    }
+
+    #[test]
+    fn crossing_back_and_forth_does_not_create_laps() {
+        let mut r = Race::new(Arc::new(track::track(0)), Mode::Time, 3, 0,
+            &[Entry { craft: 0, human: Some(0), tune: 0.5, skill: 0.5 }], 1);
+        let sh = &mut r.ships[0];
+        let mut ev = vec![];
+        // Zurück und erneut über Start, dann über die erste echte Runde.
+        for (lap, time) in [(1, 1.0), (1, 2.0), (2, 31.0), (2, 31.2), (3, 61.0), (4, 91.0), (5, 121.0)] {
+            sh.lap = lap;
+            register_crossing(sh, 0, time, 3, Mode::Time, &mut ev);
+        }
+        assert_eq!(sh.laps, vec![30.0, 30.0, 30.0]);
+        assert_eq!(sh.finish, Some(91.0));
+        assert_eq!(ev.iter().filter(|e| matches!(e, Event::Finish(_))).count(), 1);
+    }
+
+    #[test]
+    fn later_retirement_ranks_ahead_of_earlier_retirement() {
+        let entries = [0, 1].map(|craft| Entry { craft, human: None, tune: 0.5, skill: 0.5 });
+        let mut r = Race::new(Arc::new(track::track(0)), Mode::Single, 3, 0, &entries, 1);
+        r.ships[0].state = State::Out;
+        r.ships[0].gone_t = 10.0;
+        r.ships[1].state = State::Out;
+        r.ships[1].gone_t = 1.0;
+        r.update_order();
+        assert_eq!(r.order, vec![1, 0]);
+    }
+
+    #[test]
+    fn simulation_delta_keeps_low_fps_and_bounds_stalls() {
+        assert_eq!(simulation_delta(1.0 / 12.0), 1.0 / 12.0);
+        assert_eq!(simulation_delta(1.0), MAX_FRAME_TIME);
+        assert_eq!(simulation_delta(-1.0), 0.0);
+        assert_eq!(simulation_delta(f32::NAN), 0.0);
+        for fps in [8, 12, 16, 30, 60, 120, 144, 240] {
+            let mut steps = 0i32;
+            let mut acc = 0.0;
+            for _ in 0..fps * 5 {
+                acc += simulation_delta(1.0 / fps as f32);
+                while acc >= DT {
+                    steps += 1;
+                    acc -= DT;
+                }
+            }
+            assert!((steps - 600).abs() <= 1, "{fps} FPS: {steps} Schritte");
+        }
+    }
 
     fn each_track<T: Send>(f: impl Fn(usize) -> T + Sync) -> Vec<T> {
         std::thread::scope(|sc| {

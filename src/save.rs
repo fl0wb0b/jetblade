@@ -4,15 +4,39 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "spielstand.json";
+pub const MAX_GHOST_FRAMES: usize = 20_000;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Record {
     pub race: Option<f32>,
     pub lap: Option<f32>,
+    /// Exakte Zeitfahr-Bestzeit, unabhängig von Rennen gegen Gegner.
+    pub time_trial: Option<f32>,
     /// Strecke, Querlage, Höhe, Gierwinkel mit 30 Bildern je Sekunde
     pub ghost: Vec<[f32; 4]>,
     pub ghost_craft: usize,
+}
+
+impl Record {
+    pub fn time_trial_best(&self) -> Option<f32> {
+        // Alte Spielstände haben nur den 30-Hz-Geist. Dessen Länge liefert
+        // eine Näherung (auf rund 1/30 s), bis eine neue Bestzeit entsteht.
+        self.time_trial.or_else(|| {
+            (self.ghost.len() >= 2 && self.ghost.len() < MAX_GHOST_FRAMES)
+                .then(|| self.ghost.len() as f32 / 30.0)
+        })
+    }
+
+    pub fn record_time_trial(&mut self, time: f32, craft: usize, ghost: Vec<[f32; 4]>) -> bool {
+        if !time.is_finite() || time <= 0.0 || self.time_trial_best().is_some_and(|best| time >= best) {
+            return false;
+        }
+        self.time_trial = Some(time);
+        self.ghost_craft = craft.min(29);
+        self.ghost = if ghost.len() >= 2 && ghost.len() < MAX_GHOST_FRAMES { ghost } else { vec![] };
+        true
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -24,6 +48,7 @@ pub struct Save {
     pub style: usize,
     pub level: usize,
     pub fullscreen: bool,
+    pub reduced_motion: bool,
     pub craft: [usize; 2],
     pub tune: [f32; 2],
     pub cam: usize,
@@ -34,7 +59,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Self {
-        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
+        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
     }
 }
 
@@ -62,21 +87,86 @@ impl Save {
         s.level = s.level.min(2);
         s.quality = s.quality.min(2);
         s.style = s.style.min(3);
+        s.cam = s.cam.min(2);
+        s.music = s.music.clamp(0.0, 1.0);
+        s.sfx = s.sfx.clamp(0.0, 1.0);
+        for tune in &mut s.tune {
+            *tune = tune.clamp(0.0, 1.0);
+        }
         s
     }
+
     pub fn store(&self) {
-        if let (Some(p), Ok(t)) = (base().map(|b| b.join("Jetblade").join(FILE)), serde_json::to_string(self)) {
-            if let Some(d) = p.parent() {
-                let _ = std::fs::create_dir_all(d);
+        if let Some(p) = base().map(|b| b.join("Jetblade").join(FILE)) {
+            if let Err(e) = write_atomic(&p, self) {
+                eprintln!("Jetblade: Spielstand konnte nicht gespeichert werden: {e}");
             }
-            let _ = std::fs::write(p, t);
         }
     }
+}
+
+/// Nie den bestehenden Spielstand abschneiden, bevor der neue vollständig
+/// geschrieben wurde. Temporärdatei im selben Verzeichnis erlaubt Rename.
+fn write_atomic(path: &Path, save: &Save) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), stamp));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let result = (|| {
+        serde_json::to_writer(&mut file, save).map_err(std::io::Error::other)?;
+        file.flush()?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_time_trial_record_is_independent_of_race_and_ghost_length() {
+        let ghost = vec![[0.0; 4]; 3000];
+        let mut r = Record { race: Some(87.0), ..Default::default() };
+        assert_eq!(r.time_trial_best(), None);
+        assert!(r.record_time_trial(100.01, 2, ghost.clone()));
+        assert!(r.record_time_trial(100.001, 3, ghost.clone()));
+        assert!(!r.record_time_trial(100.02, 4, ghost));
+        assert_eq!(r.race, Some(87.0));
+        assert_eq!(r.time_trial_best(), Some(100.001));
+        assert_eq!(r.ghost_craft, 3);
+    }
+
+    #[test]
+    fn legacy_ghost_estimates_best_time() {
+        let r = Record { ghost: vec![[0.0; 4]; 2700], ..Default::default() };
+        assert_eq!(r.time_trial_best(), Some(90.0));
+        let old: Save = serde_json::from_str("{\"music\":0.2}").unwrap();
+        assert!(!old.reduced_motion);
+        assert_eq!(old.music, 0.2);
+    }
+
+    #[test]
+    fn atomic_write_replaces_complete_save() {
+        let dir = std::env::temp_dir().join(format!("jetblade_atomic_test_{}", std::process::id()));
+        let path = dir.join(FILE);
+        let mut s = Save::default();
+        write_atomic(&path, &s).unwrap();
+        s.reduced_motion = true;
+        write_atomic(&path, &s).unwrap();
+        let loaded: Save = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(loaded.reduced_motion);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn old_name_keeps_records() {
