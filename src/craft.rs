@@ -251,6 +251,35 @@ pub struct CraftMesh {
     pub nozzles: Vec<(Vec3, f32)>,
 }
 
+/// Äußerste Punkte jedes Gleiters, in Scheiben von hinten nach vorn: (Mitte z, Punkte).
+pub fn outlines() -> &'static [Vec<(f32, Vec<Vec3>)>] {
+    static O: std::sync::OnceLock<Vec<Vec<(f32, Vec<Vec3>)>>> = std::sync::OnceLock::new();
+    O.get_or_init(|| CRAFTS.iter().map(outline).collect())
+}
+
+fn outline(c: &Craft) -> Vec<(f32, Vec<Vec3>)> {
+    const CUTS: usize = 7;
+    const DIRS: usize = 32;
+    let v: Vec<Vec3> = build(c).mesh.v.iter().map(|v| Vec3::from(v.p)).collect();
+    let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.z), h.max(p.z)));
+    let w = (hi - lo) / CUTS as f32;
+    (0..CUTS)
+        .filter_map(|k| {
+            let z = lo + w * k as f32;
+            let cut: Vec<Vec3> = v.iter().copied().filter(|p| p.z >= z - 0.01 && p.z <= z + w + 0.01).collect();
+            let mut far: Vec<Vec3> = vec![];
+            for d in 0..DIRS {
+                let (s, c) = (d as f32 / DIRS as f32 * TAU).sin_cos();
+                let p = *cut.iter().max_by(|a, b| (a.x * c + a.y * s).total_cmp(&(b.x * c + b.y * s)))?;
+                if !far.contains(&p) {
+                    far.push(p);
+                }
+            }
+            Some((z + w * 0.5, far))
+        })
+        .collect()
+}
+
 /// Lokale Achsen: x rechts, y oben, z vorn. Länge rund 7 m.
 pub fn build(c: &Craft) -> CraftMesh {
     let mut m = Mesh::default();

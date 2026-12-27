@@ -847,7 +847,8 @@ impl App {
             let boost = s.boost_t > 0.0 || s.pad_t > 0.0;
             let (back, high, pitch) = [(8.6, 3.0, 0.10), (12.5, 4.6, 0.14), (-1.2, 1.35, 0.0)][self.save.cam.min(2)];
             let back = if back > 0.0 { back + 1.4 * sp } else { back };
-            let base = p.pos - c.up * 0.4;
+            // Die Verfolgerkamera wippt nicht mit, wenn sich der Gleiter in die Kurve legt
+            let base = if back > 0.0 { p.pos - p.shove } else { p.pos } - c.up * 0.4;
             c.pos = base - c.fwd * back + c.up * high;
             c.fwd = c.fwd.normalize();
             let f = 68.0 + 13.0 * sp + if boost { 11.0 } else { 0.0 };

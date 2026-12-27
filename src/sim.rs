@@ -161,6 +161,8 @@ pub struct Pose {
     pub fwd: Vec3,
     pub up: Vec3,
     pub right: Vec3,
+    /// Verschiebung, die den Rumpf über Bahn und neben der Bande hält (in `pos` enthalten).
+    pub shove: Vec3,
 }
 
 /// Punkt auf der Oberfläche: (Position, Normale, Rechtsvektor)
@@ -229,26 +231,26 @@ impl Race {
 
     pub fn pose(&self, i: usize) -> Pose {
         let sh = &self.ships[i];
-        let hover = 0.55 + (self.time * 5.0 + i as f32).sin() * 0.05;
-        let (p, t, n, r) = {
-            let e = if sh.active() && self.time > 0.0 { self.lag } else { 0.0 };
-            surface(&self.track, sh.s + sh.vs * e, sh.x + sh.vx * e, sh.h + hover + sh.sus)
-        };
+        let sway = (self.time * 5.0 + i as f32).sin() * 0.05;
+        let e = if sh.active() && self.time > 0.0 { self.lag } else { 0.0 };
+        let (s0, x0) = (sh.s + sh.vs * e, sh.x + sh.vx * e);
+        let (p, t, n, r) = surface(&self.track, s0, x0, sh.h + 0.55 + sway + sh.sus);
         let (sy, cy) = sh.yaw.sin_cos();
-        let flat = (t * cy + r * sy).normalize();
+        let mut flat = (t * cy + r * sy).normalize();
+        let mut tilt = 1.0;
+        if sh.spin_t > 0.0 {
+            // Drehangriff: um die Hochachse, dabei richtet sich der Gleiter weich auf
+            let q = 1.0 - sh.spin_t / 0.75;
+            let a = q * TAU * 2.0;
+            flat = (flat * a.cos() + flat.cross(n) * a.sin()).normalize();
+            tilt = 1.0 - crate::track::smooth(0.0, 0.25, q.min(1.0 - q));
+        }
         // Nase: im Flug gesteuert, am Boden durch die Federung bewegt
         let nose = sh.pitch * 0.34 - sh.sus_v.clamp(-6.0, 6.0) * 0.012;
         let fwd = (flat * nose.cos() + n * nose.sin()).normalize();
         let mut right = flat.cross(n).normalize();
         let mut up = right.cross(fwd).normalize();
-        let mut roll = sh.roll;
-        if sh.spin_t > 0.0 {
-            // Drehangriff: um die Hochachse
-            let a = (1.0 - sh.spin_t / 0.75) * TAU * 2.0;
-            let f2 = fwd * a.cos() + right * a.sin();
-            let r2 = f2.cross(n).normalize();
-            return Pose { pos: p + sh.fall_off, fwd: f2, up: n, right: r2 };
-        }
+        let mut roll = sh.roll * tilt;
         if sh.state == State::Falling {
             roll += sh.gone_t * 3.5;
         }
@@ -256,7 +258,46 @@ impl Race {
         let r2 = right * c - up * s;
         up = up * c + right * s;
         right = r2;
-        Pose { pos: p + sh.fall_off, fwd, up, right }
+        let mut q = Pose { pos: p + sh.fall_off, fwd, up, right, shove: Vec3::ZERO };
+        // Nur auf und über der Bahn, nicht beim Sturz in eine Lücke
+        let hold = if sh.state == State::Falling { 0.0 } else { (1.0 + sh.h / 1.2).clamp(0.0, 1.0) };
+        if hold > 0.0 {
+            q.shove = self.clear(sh.craft, s0, x0, &q, 0.14 + sway, tilt) * hold;
+            q.pos += q.shove;
+        }
+        q
+    }
+
+    /// Wie weit der Rumpf in dieser Lage angehoben und von der Bande weggerückt werden muss.
+    /// Der Gleiter kippt um seine Mitte, ohne das taucht die untere Flügelspitze in die Bahn.
+    fn clear(&self, craft: usize, s: f32, x: f32, q: &Pose, gap: f32, rail: f32) -> Vec3 {
+        let a = self.track.at(s);
+        let (_, n, r) = cross(a.k, x);
+        let (n, r) = (a.r * n.0 + a.u * n.1, a.r * r.0 + a.u * r.1);
+        let mut lift = 0.0f32;
+        let mut side = [0.0f32; 2];
+        for (z, pts) in &crate::craft::outlines()[craft] {
+            let b = self.track.at(s + (q.pos + q.fwd * *z - a.pos).dot(a.t));
+            for v in pts {
+                let d = q.pos + q.right * v.x + q.up * v.y + q.fwd * v.z - b.pos;
+                let (dx, dy) = (d.dot(b.r), d.dot(b.u));
+                let (h, wall) = if b.k.abs() < 1e-4 {
+                    (dy, b.u)
+                } else {
+                    let (cy, far) = (dy - 1.0 / b.k, dx.hypot(dy - 1.0 / b.k));
+                    ((1.0 / b.k.abs() - far) * b.k.signum(), (b.r * dx + b.u * cy) * (-b.k.signum() / far.max(0.1)))
+                };
+                // Auf gewölbten Stücken steht die Bahn unter dem Flügel schräg zur Hubrichtung
+                lift = lift.max((gap - h) / wall.dot(n).max(0.4));
+                // Bandenhöhe 1,3 m; darüber und in gewölbten Stücken weich ausblenden
+                let near = ((2.1 - h) / 0.8).clamp(0.0, 1.0) * (1.0 - b.k.abs() * b.half * 4.0).max(0.0);
+                let e = &mut side[(dx > 0.0) as usize];
+                *e = e.max((dx.abs() - (b.half - 0.45)) * near);
+            }
+        }
+        // Wer über eine offene Kante hinausrutscht, wird nicht festgehalten
+        let edge = 1.0 - (x.abs() - (a.half - 2.1)).clamp(0.0, 1.0);
+        n * lift + r * (side[0] - side[1]) * edge * rail
     }
 
     pub fn update_order(&mut self) {
@@ -958,6 +999,64 @@ mod tests {
         let dead = [0, 1, 2].map(|l| out.iter().map(|o| o.0[l]).sum::<i32>());
         println!("Ausfälle je Stufe {dead:?}");
         assert!(dead[0] <= 1 && dead[1] <= 3 && dead[2] <= 5, "{dead:?}");
+    }
+
+    /// Kein Teil eines Gleiters darf sichtbar in der Fahrbahn stecken, auch nicht in voller Schräglage.
+    #[test]
+    fn hulls_stay_above_deck() {
+        let hulls: Vec<Vec<Vec3>> = crate::craft::CRAFTS.iter().map(|c| crate::craft::build(c).mesh.v.iter().map(|v| Vec3::from(v.p)).collect()).collect();
+        let out = each_track(|i| {
+            let tr = Arc::new(track::track(i));
+            let grid: Vec<Entry> = (0..30).map(|c| Entry { craft: c, human: None, tune: 0.5, skill: c as f32 / 29.0 }).collect();
+            let mut r = Race::new(tr.clone(), Mode::Single, 3, 1, &grid, 9);
+            r.time = 0.0;
+            // je Fall: tiefster Punkt, Gleiter, Stelle, Höhe, Anteil der Lagen unter der Bahn
+            let mut low = [(9.0f32, 0usize, 0.0f32, 0.0f32); 4];
+            let mut bad = [0usize; 4];
+            let mut all = 0usize;
+            for round in 0..45 {
+                for _ in 0..(0.9 / DT) as usize {
+                    r.step(&[Input::default(); 2], true);
+                }
+                r.events.clear();
+                for k in 0..30 {
+                    if (k + round) % 3 != 0 || !r.ships[k].active() || r.ships[k].h < 0.0 {
+                        continue;
+                    }
+                    all += 1;
+                    let was = r.ships[k].roll;
+                    for (q, roll) in [was, 0.95, -0.95, 1.8].into_iter().enumerate() {
+                        r.ships[k].roll = roll;
+                        let p = r.pose(k);
+                        let s0 = r.ships[k].s + r.ships[k].vs * r.lag;
+                        let mut min = 9.0f32;
+                        for v in hulls[r.ships[k].craft].iter().step_by(3) {
+                            let w = p.pos + p.right * v.x + p.up * v.y + p.fwd * v.z;
+                            let a = tr.at(s0);
+                            let b = tr.at(s0 + (w - a.pos).dot(a.t));
+                            let d = w - b.pos;
+                            let (x, y) = (d.dot(b.r), d.dot(b.u));
+                            if b.gap || b.k == 0.0 && x.abs() > b.half {
+                                continue;
+                            }
+                            let h = if b.k.abs() < 1e-4 { y } else { (1.0 / b.k.abs() - x.hypot(y - 1.0 / b.k)) * b.k.signum() };
+                            min = min.min(h);
+                        }
+                        bad[q] += (min < 0.0) as usize;
+                        if min < low[q].0 {
+                            low[q] = (min, r.ships[k].craft, r.ships[k].s, r.ships[k].h);
+                        }
+                    }
+                    r.ships[k].roll = was;
+                }
+            }
+            (low, bad, all, tr.name.clone())
+        });
+        for (low, bad, all, name) in &out {
+            println!("{name:15} {all} Lagen, davon im Boden: Rennen {} links {} rechts {} Rammen {}  tiefste {:.2?}", bad[0], bad[1], bad[2], bad[3], low);
+        }
+        let worst = out.iter().flat_map(|o| o.0).map(|l| l.0).fold(9.0f32, f32::min);
+        assert!(worst > -0.05, "tiefster Punkt {worst:.2} m unter der Bahn");
     }
 
     /// Driften und Fliegen müssen sich lohnen.

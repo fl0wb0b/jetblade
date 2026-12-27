@@ -2,8 +2,13 @@
 
 Ein schnelles Zukunfts-Rennspiel für Mac und Windows: 30 Gleiter, 12 Strecken in 7 Welten, Cups, Zeitfahren, Abräumer-Modus und Duell zu zweit an einem Bildschirm.
 
-![Weite See](docs/weite-see.jpg)
-![Kranballett](docs/kranballett.jpg)
+![Titelbild von Jetblade](docs/titel.jpg)
+
+| | |
+|---|---|
+| ![Weite See](docs/weite-see.jpg) Weite See | ![Lagunenring](docs/lagunenring.jpg) Lagunenring |
+| ![Zunderschleife](docs/zunderschleife.jpg) Zunderschleife | ![Dockfieber](docs/dockfieber.jpg) Dockfieber |
+| ![Nadelöhr](docs/nadeloehr.jpg) Nadelöhr | ![Duell zu zweit](docs/duell.jpg) Duell zu zweit |
 
 ## Starten
 
