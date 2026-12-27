@@ -12,6 +12,8 @@ Ein schnelles Zukunfts-Rennspiel für Mac und Windows: 30 Gleiter, 12 Strecken i
 
 ## Starten
 
+**Herunterladen:** [Windows](https://github.com/fl0wb0b/jetblade/releases/latest/download/Jetblade-windows.zip) | [Mac](https://github.com/fl0wb0b/jetblade/releases/latest/download/Jetblade-mac.zip) | [alle Versionen](https://github.com/fl0wb0b/jetblade/releases)
+
 **Mac** (ab macOS 11, Apple und Intel)
 1. `Jetblade-mac.zip` öffnen.
 2. `Jetblade.app` doppelklicken. Beim ersten Mal blockiert macOS das Spiel, weil es nicht bei Apple angemeldet ist.
