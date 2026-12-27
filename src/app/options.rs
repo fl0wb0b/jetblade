@@ -1,0 +1,510 @@
+//! Einstellungen im gleichen Koordinatensystem wie die übrigen Menüs.
+use super::{App, Nav, STYLES, Screen};
+use crate::audio::Sfx;
+use crate::save::Save;
+use crate::ui::*;
+use eframe::egui::{
+    self, Align2, Event, InputState, PointerButton, Pos2, Rect, Stroke, pos2, vec2,
+};
+
+const QUALITY: [&str; 3] = ["Schnell", "Ausgewogen", "Schön"];
+const CAMERAS: [&str; 3] = ["Nah", "Weit", "Cockpit"];
+
+#[derive(Clone, Copy)]
+enum Setting {
+    Music,
+    Effects,
+    Quality,
+    Style,
+    Camera,
+    Fullscreen,
+    Motion,
+}
+
+use Setting::*;
+const ROWS: [(Setting, &str); 7] = [
+    (Music, "Musik"),
+    (Effects, "Geräusche"),
+    (Quality, "Grafik"),
+    (Style, "Look"),
+    (Camera, "Kamera"),
+    (Fullscreen, "Vollbild"),
+    (Motion, "Kameraeffekte"),
+];
+
+fn percent(volume: f32) -> i32 {
+    (volume * 100.0).round().clamp(0.0, 100.0) as i32
+}
+
+enum Value {
+    Volume(i32),
+    Choice(&'static str),
+    Toggle(bool, &'static str),
+}
+
+impl Setting {
+    fn value(self, save: &Save) -> Value {
+        match self {
+            Music => Value::Volume(percent(save.music)),
+            Effects => Value::Volume(percent(save.sfx)),
+            Quality => Value::Choice(QUALITY[save.quality]),
+            Style => Value::Choice(STYLES[save.style]),
+            Camera => Value::Choice(CAMERAS[save.cam]),
+            Fullscreen => {
+                Value::Toggle(save.fullscreen, if save.fullscreen { "An" } else { "Aus" })
+            }
+            Motion => Value::Toggle(
+                save.reduced_motion,
+                if save.reduced_motion {
+                    "Reduziert"
+                } else {
+                    "Normal"
+                },
+            ),
+        }
+    }
+
+    fn step(self, save: &mut Save, direction: i32) -> bool {
+        let cycle =
+            |i: usize, count: usize| (i as i32 + direction).rem_euclid(count as i32) as usize;
+        match self {
+            Music | Effects => {
+                let v = if matches!(self, Music) {
+                    &mut save.music
+                } else {
+                    &mut save.sfx
+                };
+                let next = (percent(*v) + direction * 5).clamp(0, 100);
+                let next = next as f32 / 100.0;
+                if next == *v {
+                    return false;
+                }
+                *v = next;
+            }
+            Quality => save.quality = cycle(save.quality, QUALITY.len()),
+            Style => save.style = cycle(save.style, STYLES.len()),
+            Camera => save.cam = cycle(save.cam, CAMERAS.len()),
+            Fullscreen => save.fullscreen = !save.fullscreen,
+            Motion => save.reduced_motion = !save.reduced_motion,
+        }
+        true
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Control {
+    Less,
+    More,
+    Slider,
+    Switch,
+}
+
+#[derive(Clone, Copy)]
+struct Row {
+    area: Rect,
+    less: Rect,
+    more: Rect,
+    slider: Rect,
+    switch: Rect,
+}
+
+impl Row {
+    fn new(origin: Pos2, z: f32, index: usize) -> Self {
+        let area = Rect::from_min_size(
+            origin + vec2(46.0, 140.0 + index as f32 * 72.0) * z,
+            vec2(764.0, 60.0) * z,
+        );
+        let rect =
+            |x, w, h| Rect::from_center_size(area.left_center() + vec2(x * z, 0.0), vec2(w, h) * z);
+        Self {
+            area,
+            less: rect(334.0, 56.0, 44.0),
+            more: rect(710.0, 56.0, 44.0),
+            slider: rect(478.0, 208.0, 34.0),
+            switch: rect(690.0, 96.0, 42.0),
+        }
+    }
+
+    fn hit(self, setting: Setting, p: Pos2) -> Option<Control> {
+        if matches!(setting, Fullscreen | Motion) {
+            return skew_contains(self.switch, p).then_some(Control::Switch);
+        }
+        if skew_contains(self.less, p) {
+            Some(Control::Less)
+        } else if skew_contains(self.more, p) {
+            Some(Control::More)
+        } else if matches!(setting, Music | Effects) && self.slider.contains(p) {
+            Some(Control::Slider)
+        } else {
+            None
+        }
+    }
+
+    // Die Enden liegen je eine halbe Griffbreite innerhalb der Fläche.
+    fn rail(self) -> std::ops::RangeInclusive<f32> {
+        let r = self.slider.shrink(self.slider.height() * 0.25);
+        r.left()..=r.right()
+    }
+
+    fn volume(self, x: f32) -> f32 {
+        percent(egui::remap_clamp(x, self.rail(), 0.0..=1.0)) as f32 / 100.0
+    }
+}
+
+// Tastenwiederholungen beim Wechsel der Zeile bleiben möglich. Ein gehaltener
+// Bestätigungsknopf darf aber z. B. nicht laufend den Fensterzustand wechseln.
+pub(super) fn pressed(i: &InputState, target: egui::Key) -> bool {
+    i.events.iter().any(
+        |e| matches!(e, Event::Key { key, pressed: true, repeat: false, .. } if *key == target),
+    )
+}
+
+#[derive(Default)]
+pub(super) struct Interaction {
+    held: Option<Control>,
+    dirty: bool,
+    // Ein in den Einstellungen begonnener Klick gehört nie dem Folgemenü.
+    block_click: bool,
+}
+
+impl Interaction {
+    pub(super) fn begin_frame(&mut self, i: &InputState) {
+        if self.block_click && i.pointer.primary_pressed() {
+            self.block_click = false;
+        }
+    }
+
+    pub(super) fn allows_click(&self, i: &InputState) -> bool {
+        !self.block_click && i.pointer.primary_clicked()
+    }
+
+    pub(super) fn allows_shortcut(&self, input: &InputState, n: Nav) -> bool {
+        input.focused
+            && self.held.is_none()
+            && !input.pointer.primary_pressed()
+            && !n.back
+            && n.dx == 0
+            && !n.ok
+    }
+
+    pub(super) fn finish(&mut self, save: &Save) {
+        self.held = None;
+        if std::mem::take(&mut self.dirty) {
+            save.store();
+        }
+    }
+
+    // Solange die Maus ein Element hält, bleibt auch die Auswahl daran gebunden.
+    fn input(
+        &mut self,
+        rows: &[Row; ROWS.len()],
+        sel: &mut usize,
+        save: &mut Save,
+        i: &InputState,
+        n: Nav,
+    ) {
+        self.block_click = i.pointer.primary_down();
+        if !i.focused || n.back || i.events.contains(&Event::WindowFocused(false)) {
+            self.held = None;
+            return;
+        }
+        let mut mouse = self.held.is_some();
+        for event in &i.events {
+            let pos = match *event {
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => {
+                    mouse = true;
+                    if self.held.is_none()
+                        && let Some(index) = rows.iter().position(|r| skew_contains(r.area, pos))
+                    {
+                        *sel = index;
+                        self.held = rows[index].hit(ROWS[index].0, pos);
+                    }
+                    pos
+                }
+                Event::PointerMoved(pos) => pos,
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    ..
+                } => {
+                    mouse = true;
+                    if let Some(key) = self.held.take() {
+                        let setting = ROWS[*sel].0;
+                        if key == Control::Slider {
+                            self.slide(save, setting, rows[*sel], pos.x);
+                        } else if rows[*sel].hit(setting, pos) == Some(key) {
+                            self.dirty |=
+                                setting.step(save, if key == Control::Less { -1 } else { 1 });
+                        }
+                    }
+                    continue;
+                }
+                Event::PointerGone => {
+                    self.held = None;
+                    continue;
+                }
+                _ => continue,
+            };
+            if self.held == Some(Control::Slider) {
+                self.slide(save, ROWS[*sel].0, rows[*sel], pos.x);
+            }
+        }
+        if !i.pointer.primary_down() {
+            self.held = None;
+        }
+        if mouse {
+            return;
+        }
+        if n.dy != 0 {
+            *sel = (*sel as i32 + n.dy.signum()).rem_euclid(ROWS.len() as i32) as usize;
+        }
+        if n.dx != 0 || n.ok {
+            self.dirty |= ROWS[*sel]
+                .0
+                .step(save, if n.dx != 0 { n.dx.signum() } else { 1 });
+        } else if n.dy == 0
+            && i.pointer.delta().length_sq() > 0.0
+            && let Some(pos) = i.pointer.hover_pos()
+            && let Some(index) = rows.iter().position(|r| skew_contains(r.area, pos))
+        {
+            *sel = index;
+        }
+    }
+
+    fn slide(&mut self, save: &mut Save, setting: Setting, row: Row, x: f32) {
+        let volume = match setting {
+            Music => &mut save.music,
+            Effects => &mut save.sfx,
+            _ => return,
+        };
+        let next = row.volume(x);
+        self.dirty |= *volume != next;
+        *volume = next;
+    }
+}
+
+impl App {
+    pub(super) fn menu_options(&mut self, ctx: &egui::Context, k: &Ink, full: Rect, n: Nav) {
+        let z = k.k;
+        let rows = std::array::from_fn(|i| Row::new(full.min, z, i));
+        let before = (self.save.music, self.save.sfx);
+        let fullscreen = self.save.fullscreen;
+        let selected = self.sel;
+        let pointer = ctx.input(|i| {
+            self.options
+                .input(&rows, &mut self.sel, &mut self.save, i, n);
+            i.pointer.hover_pos().filter(|_| i.focused)
+        });
+        if before != (self.save.music, self.save.sfx) {
+            self.audio.volumes(self.save.music, self.save.sfx);
+        }
+        if fullscreen != self.save.fullscreen {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.save.fullscreen));
+        }
+        if self.options.held.is_none() && self.options.dirty {
+            self.options.finish(&self.save);
+            self.audio.play(Sfx::Pick, 0.8, 0.0);
+        } else if selected != self.sel && n.dy != 0 {
+            self.audio.play(Sfx::Click, 0.8, 0.0);
+        }
+
+        k.fade_x(full, a(INK, 0.88), a(INK, 0.0));
+        k.slant(
+            full.min + vec2(56.0, 26.0) * z,
+            Align2::LEFT_TOP,
+            "Einstellungen",
+            W::Black,
+            58.0,
+            PAPER,
+        );
+        for (index, row) in rows.iter().enumerate() {
+            let on = index == self.sel;
+            let (setting, label) = ROWS[index];
+            let hit = pointer.and_then(|p| row.hit(setting, p));
+            let hover = hit
+                .filter(|&c| self.options.held.is_none() || (on && self.options.held == Some(c)));
+            let held = self
+                .options
+                .held
+                .filter(|&c| on && (c == Control::Slider || hover == Some(c)));
+            if hover.is_some() || held == Some(Control::Slider) {
+                ctx.set_cursor_icon(
+                    if hover == Some(Control::Slider) || held == Some(Control::Slider) {
+                        egui::CursorIcon::ResizeHorizontal
+                    } else {
+                        egui::CursorIcon::PointingHand
+                    },
+                );
+            }
+            k.skew(row.area, if on { RED } else { a(INK, 0.80) });
+            let fg = if on { INK } else { PAPER };
+            k.text(
+                row.area.left_center() + vec2(30.0 * z, 0.0),
+                Align2::LEFT_CENTER,
+                label,
+                W::Bold,
+                36.0,
+                fg,
+            );
+
+            row.draw(k, setting.value(&self.save), fg, hover, held);
+        }
+        self.foot(
+            k,
+            full,
+            "Regler ziehen oder mit Links/Rechts ändern, Esc zurück",
+        );
+        if n.back {
+            self.go(Screen::Main);
+        }
+    }
+}
+
+impl Row {
+    fn draw(
+        &self,
+        k: &Ink,
+        value: Value,
+        fg: egui::Color32,
+        hover: Option<Control>,
+        held: Option<Control>,
+    ) {
+        let z = k.k;
+        let button = |r: Rect, c: Control| {
+            let active = held == Some(c);
+            let hot = hover == Some(c);
+            k.skew(
+                r,
+                if active {
+                    GOLD
+                } else if hot {
+                    PAPER
+                } else {
+                    INK
+                },
+            );
+            if !active && !hot {
+                k.skew_line(
+                    r,
+                    Stroke::new(1.6 * z, if fg == INK { PAPER } else { a(PAPER, 0.6) }),
+                );
+            }
+            if active || hot { INK } else { PAPER }
+        };
+
+        let volume = match value {
+            Value::Toggle(enabled, value) => {
+                k.text(
+                    self.switch.left_center() - vec2(18.0 * z, 0.0),
+                    Align2::RIGHT_CENTER,
+                    value,
+                    W::Black,
+                    32.0,
+                    fg,
+                );
+                let accent = button(self.switch, Control::Switch);
+                let knob = self.switch.center() + vec2(if enabled { 21.0 } else { -21.0 }, 0.0) * z;
+                let r = Rect::from_center_size(knob, vec2(36.0, 30.0) * z);
+                if enabled {
+                    k.skew(r, if accent == INK { INK } else { MINT });
+                } else {
+                    k.skew_line(r, Stroke::new(3.0 * z, accent));
+                }
+
+                return;
+            }
+            Value::Volume(v) => {
+                self.draw_slider(
+                    k,
+                    v,
+                    fg,
+                    hover == Some(Control::Slider),
+                    held == Some(Control::Slider),
+                );
+                true
+            }
+            Value::Choice(text) => {
+                k.text(
+                    self.less.center().lerp(self.more.center(), 0.5),
+                    Align2::CENTER_CENTER,
+                    text,
+                    W::Black,
+                    32.0,
+                    fg,
+                );
+
+                false
+            }
+        };
+        for (r, c, sign) in [
+            (self.less, Control::Less, -1.0),
+            (self.more, Control::More, 1.0),
+        ] {
+            let color = button(r, c);
+            let line = Stroke::new(4.0 * z, color);
+            let at = |x, y| r.center() + vec2(x, y) * z;
+            if volume {
+                k.p.line_segment([at(-10.0, 0.0), at(10.0, 0.0)], line);
+                if sign > 0.0 {
+                    k.p.line_segment([at(0.0, -10.0), at(0.0, 10.0)], line);
+                }
+            } else {
+                k.p.line(
+                    vec![
+                        at(-sign * 5.0, -10.0),
+                        at(sign * 5.0, 0.0),
+                        at(-sign * 5.0, 10.0),
+                    ],
+                    line,
+                );
+            }
+        }
+    }
+
+    fn draw_slider(&self, k: &Ink, v: i32, fg: egui::Color32, hot: bool, dragging: bool) {
+        let z = k.k;
+        let r = self.slider;
+
+        let fill = if dragging {
+            GOLD
+        } else if hot {
+            MINT
+        } else {
+            RED
+        };
+        let rail = self.rail();
+        let x = egui::lerp(rail.clone(), v as f32 / 100.0);
+        k.p.rect_filled(r, 0.0, INK);
+        let bar = Rect::from_x_y_ranges(rail, r.center().y - 5.0 * z..=r.center().y + 5.0 * z);
+        k.p.rect_filled(bar, 0.0, a(PAPER, 0.3));
+        if v > 0 {
+            k.p.rect_filled(
+                Rect::from_min_max(bar.min, pos2(x, bar.bottom())),
+                0.0,
+                fill,
+            );
+        }
+        let grip = Rect::from_center_size(
+            pos2(x, r.center().y),
+            vec2(16.0, if dragging { 32.0 } else { 26.0 }) * z,
+        );
+        k.skew(grip, if dragging || hot { fill } else { PAPER });
+        k.text(
+            pos2((r.right() + self.more.left()) * 0.5, r.center().y),
+            Align2::CENTER_CENTER,
+            &format!("{v} %"),
+            W::Black,
+            29.0,
+            fg,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests;
