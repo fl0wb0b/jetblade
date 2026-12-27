@@ -34,6 +34,7 @@ pub struct ShipDraw {
     pub craft: usize,
     pub model: Mat4,
     pub hurt: f32,
+    pub visible: bool,
 }
 
 /// Additive Leuchtpunkte: Position, uv, Farbe, Stärke.
@@ -438,6 +439,10 @@ impl Renderer {
             self.depth.m(gl, "uModel", Mat4::IDENTITY);
             Self::draw(gl, mesh);
             for sh in &s.ships {
+                // Geister und ausgeschiedene Gleiter werfen keinen Schatten.
+                if !sh.visible || sh.hurt < 0.0 {
+                    continue;
+                }
                 self.depth.m(gl, "uModel", sh.model);
                 Self::draw(gl, &self.ships[sh.craft]);
             }
@@ -477,7 +482,7 @@ impl Renderer {
             gl.uniform_3_f32_slice(self.lit.u.get("uGlowC"), &gc);
             Self::draw(gl, mesh);
             for (i, sh) in s.ships.iter().enumerate() {
-                if v.skip == Some(i) {
+                if !sh.visible || v.skip == Some(i) {
                     continue;
                 }
                 self.lit.m(gl, "uModel", sh.model);
