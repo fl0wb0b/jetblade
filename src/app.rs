@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
+mod hud;
 mod options;
 
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
@@ -65,6 +66,7 @@ struct Note {
     sub: String,
     t: f32,
     col: Color32,
+    priority: u8,
 }
 
 struct Gpu {
@@ -108,6 +110,7 @@ pub struct App {
     trails: Vec<VecDeque<Vec3>>,
     nozzles: Vec<Vec<(Vec3, f32)>>,
     notes: [Option<Note>; 2],
+    dashboard: hud::Dashboard,
     pend: [Input; 2],
     lean_tap: [(f32, f32); 2],
     lean_was: [f32; 2],
@@ -205,6 +208,7 @@ impl App {
             trails: vec![VecDeque::new(); 30],
             nozzles: CRAFTS.iter().map(|c| craft::build(c).nozzles).collect(),
             notes: [None, None],
+            dashboard: Default::default(),
             pend: [Input::default(); 2],
             lean_tap: [(0.0, -9.0); 2],
             lean_was: [0.0; 2],
@@ -380,6 +384,8 @@ impl App {
                 }
             }
         }
+        let record = self.record_key().and_then(|key| self.save.records.get(&key));
+        self.dashboard = hud::Dashboard::new(self.ghost.as_ref().map(|(_, g)| g.as_slice()), record);
         let views = humans.max(1);
         self.cams = (0..views).map(|_| Cam { pos: Vec3::ZERO, fwd: Vec3::Z, up: Vec3::Y, fov: 70.0, shake: 0.0, fresh: true }).collect();
         self.demo_cut = 0.0;
@@ -393,6 +399,7 @@ impl App {
     fn go(&mut self, s: Screen) {
         if self.screen == Screen::Options {
             self.options.finish(&self.save);
+            self.options.hud_page = false;
         }
         self.screen = s;
         self.sel = match s {
@@ -438,7 +445,7 @@ impl App {
                 dy: p(Key::ArrowDown) + p(Key::S) - p(Key::ArrowUp) - p(Key::W),
                 ok: change(Key::Enter) || change(Key::Space),
                 back: i.key_pressed(Key::Escape) || i.key_pressed(Key::Backspace),
-                tab: i.key_pressed(Key::Tab),
+                tab: change(Key::Tab),
                 start: i.key_pressed(Key::Escape),
             }
         });
@@ -591,9 +598,7 @@ impl App {
     // ------------------------------------------------------------ Rennen
 
     fn note(&mut self, h: usize, text: &str, sub: String, col: Color32) {
-        if h < 2 {
-            self.notes[h] = Some(Note { text: text.into(), sub, t: 0.0, col });
-        }
+        self.notify(h, text, sub, col, 3);
     }
 
     fn burst(&mut self, p: Vec3, n: usize, speed: f32, col: Vec3, size: f32, life: f32, base: Vec3) {
@@ -628,6 +633,9 @@ impl App {
         r.lag = self.acc;
         let ev = std::mem::take(&mut r.events);
         self.race = Some(r);
+        if !self.demo {
+            self.update_hud();
+        }
         for e in ev {
             self.event(e);
         }
@@ -668,6 +676,7 @@ impl App {
         let s = &r.ships[self.me(0)];
         let (finish, craft, kos, place) = (s.finish, s.craft, s.kos, s.place);
         let lap = s.laps.iter().copied().fold(f32::MAX, f32::min);
+        let mut lap_record = false;
         if matches!(self.mode, Mode::Cup | Mode::Single | Mode::Time) && !self.auto {
             if let Some(k) = self.record_key() {
                 let ghost = std::mem::take(&mut self.ghost_rec);
@@ -675,6 +684,7 @@ impl App {
                 let e = self.save.records.entry(k).or_default();
                 if lap < e.lap.unwrap_or(f32::MAX) {
                     e.lap = Some(lap);
+                    lap_record = true;
                 }
                 if let Some(t) = finish {
                     if time_mode {
@@ -693,6 +703,13 @@ impl App {
                 *e = kos as usize;
                 self.new_best = true;
                 self.save.store();
+            }
+        }
+        if self.save.hud.style != crate::save::HudStyle::Classic && let Some(t) = finish {
+            if self.new_best && self.mode != Mode::Knockout {
+                self.notify(0, "Neue Bestzeit", time(t), MINT, 6);
+            } else if lap_record {
+                self.notify(0, "Neuer Rundenrekord", time(lap), MINT, 6);
             }
         }
         if finish.is_some() && place <= 3 {
@@ -771,13 +788,13 @@ impl App {
                     self.audio.play(Sfx::Boom, if w.is_some() { 1.0 } else { n * 0.7 }, 0.0);
                 }
                 if let Some(h) = w {
-                    self.note(h, "Ausgeschieden", "Dein Gleiter ist zerstört".into(), RED);
+                    self.notify(h, "Ausgeschieden", "Dein Gleiter ist zerstört".into(), RED, 5);
                 }
             }
             Event::Fall(i) => {
                 if let Some(h) = who(i) {
                     self.audio.play(Sfx::Fall, 1.0, 0.0);
-                    self.note(h, "Abgestürzt", "Zu weit über die Kante".into(), RED);
+                    self.notify(h, "Abgestürzt", "Zu weit über die Kante".into(), RED, 5);
                 }
             }
             Event::Lap(i, t, best) => {
@@ -789,7 +806,7 @@ impl App {
                         let last = lap == laps && r.mode != Mode::Knockout;
                         self.audio.play(if last { Sfx::Final } else { Sfx::Lap }, 1.0, 0.0);
                         let head = if last { "Letzte Runde".into() } else if lap == 2 { "Boost ist frei".into() } else { format!("Runde {lap}") };
-                        self.note(h, &head, sub, if last { GOLD } else { MINT });
+                        self.notify(h, &head, sub, if last { GOLD } else { MINT }, if last { 4 } else { 3 });
                     }
                 }
             }
@@ -810,7 +827,7 @@ impl App {
                     let (p, t) = (r.ships[i].place, r.ships[i].finish.unwrap_or(0.0));
                     let head = if r.mode == Mode::Time { "Im Ziel".to_string() } else { format!("Platz {p}") };
                     self.audio.play(Sfx::Final, 1.0, 0.0);
-                    self.note(h, &head, time(t), GOLD);
+                    self.notify(h, &head, time(t), GOLD, 5);
                 }
             }
             Event::Kick(i) => {
@@ -1024,7 +1041,7 @@ impl App {
 
     // ------------------------------------------------------------ Anzeigen
 
-    fn hud(&self, k: &Ink, full: Rect, h: usize) {
+    fn classic_hud(&self, k: &Ink, full: Rect, h: usize) {
         let Some(r) = &self.race else { return };
         let me = &r.ships[self.me(h)];
         let c = &CRAFTS[me.craft];
@@ -1109,7 +1126,7 @@ impl App {
         k.slant(pos2(u.left() - 9.0 * z, br.y), Align2::RIGHT_BOTTOM, &thousands(me.kmh() as u32), W::Black, 88.0, if me.boost_t > 0.0 || me.pad_t > 0.0 { GOLD } else { PAPER });
         k.text(pos2(br.x, br.y - 108.0 * z), Align2::RIGHT_BOTTOM, c.name, W::Medium, 22.0, DIM);
         // Karte
-        if self.map.len() > 2 {
+        if self.save.hud.minimap && self.map.len() > 2 {
             let sz = if self.cams.len() == 2 { 105.0 } else { 150.0 } * z;
             let at = pos2(full.right() - m - sz * 1.25, full.bottom() - m - 128.0 * z - sz);
             let f = fit(&self.map, Rect::from_min_size(at, vec2(sz * 1.25, sz)));
@@ -1136,19 +1153,30 @@ impl App {
                 }
             }
         }
-        // Countdown
+    }
+
+    fn countdown(&self, k: &Ink, full: Rect, h: usize) {
+        let Some(r) = &self.race else { return };
+        let z = k.k;
+        let reduced = !self.save.hud.animations;
         let mid = full.center() - vec2(0.0, full.height() * 0.17);
         if r.time < 0.0 && r.time > -3.0 {
             let n = (-r.time).ceil();
-            let q = n + r.time; // 0..1
+            let q = if reduced { 0.0 } else { n + r.time };
             k.slant(mid, Align2::CENTER_CENTER, &format!("{n:.0}"), W::Black, 190.0 - 40.0 * q, a(PAPER, 1.0 - q * 0.6));
         } else if r.time >= 0.0 && r.time < 0.9 && !self.auto {
-            k.slant(mid, Align2::CENTER_CENTER, "Los!", W::Black, 190.0, a(GOLD, 1.0 - r.time / 0.9));
+            k.slant(mid, Align2::CENTER_CENTER, "Los!", W::Black, 190.0, a(GOLD, if reduced { 1.0 } else { 1.0 - r.time / 0.9 }));
         } else if r.time <= -3.0 {
-            k.slant(mid, Align2::CENTER_CENTER, &r.track.name, W::Black, 96.0, PAPER);
+            let available = (full.width() - 650.0 * z).max(full.width() * 0.33);
+            let size = 96.0 * (available / k.width(&r.track.name, W::Black, 96.0)).min(1.0);
+            k.slant(mid, Align2::CENTER_CENTER, &r.track.name, W::Black, size, PAPER);
             k.text(mid + vec2(0.0, 62.0 * z), Align2::CENTER_CENTER, &r.track.place, W::Medium, 32.0, PAPER);
-        } else if let Some(n) = &self.notes[h] {
-            let q = ((2.4 - n.t) * 2.5).clamp(0.0, 1.0) * (n.t * 8.0).min(1.0);
+        } else if self.save.hud.messages && let Some(n) = &self.notes[h] {
+            let q = if reduced { 1.0 } else { ((2.4 - n.t) * 2.5).clamp(0.0, 1.0) * (n.t * 8.0).min(1.0) };
+            if self.save.hud.style != crate::save::HudStyle::Classic {
+                hud::message(k, full, n, q);
+                return;
+            }
             k.slant(mid, Align2::CENTER_CENTER, &n.text, W::Black, 74.0, a(n.col, q));
             if !n.sub.is_empty() {
                 k.text(mid + vec2(0.0, 52.0 * z), Align2::CENTER_CENTER, &n.sub, W::Bold, 29.0, a(PAPER, q));
@@ -1796,7 +1824,7 @@ impl eframe::App for App {
             self.parts.retain(|p| p.life > 0.0);
             for n in &mut self.notes {
                 if let Some(q) = n {
-                    q.t += dt;
+                    q.t += sim_dt;
                     if q.t > 2.4 {
                         *n = None;
                     }
