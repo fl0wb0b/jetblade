@@ -2,17 +2,11 @@
 name: Idee oder Aufgabe
 about: Neue Idee, Fehler oder offene Entscheidung
 ---
+<!-- Kurz halten. Bei Fehlern: Schritte, erwartet, tatsächlich -->
+**Ziel:**
 
-## Ziel
+**Vorschlag:**
 
-<!-- Was soll der Spieler merken? Bei Fehlern: Schritte, erwartet, tatsächlich -->
+**Fertig, wenn:**
 
-## Vorschlag
-
-## Fertig, wenn
-
-<!-- Woran erkennt man, dass es erledigt ist? -->
-
-## Fragen
-
-<!-- An wen? Mit @ erwähnen -->
+**Frage an @:**

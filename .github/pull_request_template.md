@@ -1,13 +1,8 @@
-## Ziel
+<!-- Kurz halten. Leere Abschnitte löschen. -->
+**Ziel:** Closes #
 
-<!-- Was ändert sich für Spieler oder Entwickler? Closes #Nummer -->
+**Geändert:**
 
-## Änderungen
+**Geprüft / nicht geprüft:**
 
-## Geprüft
-
-<!-- Tests, Prüfbilder, Messungen. Auch nennen, was nicht geprüft wurde. -->
-
-## Offen und nächster Schritt
-
-<!-- Entscheidungen, Risiken, wer als Nächstes dran ist -->
+**Offen, nächster Schritt:**
