@@ -1,7 +1,7 @@
 //! Einstellungen im gleichen Koordinatensystem wie die übrigen Menüs.
 use super::{App, Nav, STYLES, Screen};
 use crate::audio::Sfx;
-use crate::save::{FxLevel, HudSettings, HudStyle, Save};
+use crate::save::{DELAYS, FxLevel, HudSettings, HudStyle, MenuQuality, Save};
 use crate::ui::*;
 use eframe::egui::{
     self, Align2, Event, InputState, PointerButton, Pos2, Rect, Stroke, pos2, vec2,
@@ -12,6 +12,9 @@ const CAMERAS: [&str; 3] = ["Nah", "Weit", "Cockpit"];
 
 #[derive(Clone, Copy)]
 enum Setting {
+    MenuScene,
+    Attract,
+    Wait,
     Music,
     Effects,
     Quality,
@@ -50,6 +53,11 @@ const ROWS: [(Setting, &str); 7] = [
     (Motion, "Kamera & Menüs"),
 ];
 
+const ARCADE_ROWS: [(Setting, &str); 3] = [
+    (MenuScene, "Menüinszenierung"),
+    (Attract, "Attract Mode"),
+    (Wait, "Wartezeit"),
+];
 const HUD_ROWS: [(Setting, &str); 7] = [
     (Design, "HUD-Stil"),
     (Size, "HUD-Größe"),
@@ -93,12 +101,16 @@ pub(super) enum Page {
     Hud,
     Visuals,
     Staging,
+    Arcade,
 }
 
 impl Page {
     const ALL: [Self; 4] = [Self::Game, Self::Hud, Self::Visuals, Self::Staging];
 
     fn next(self) -> Self {
+        if self == Self::Arcade {
+            return Self::Game;
+        }
         Self::ALL[(self as usize + 1) % Self::ALL.len()]
     }
 }
@@ -170,6 +182,17 @@ impl Setting {
                     "Reduziert"
                 },
             ),
+            MenuScene => Value::Choice(save.arcade.quality.label()),
+            Attract => Value::Toggle(
+                save.arcade.attract,
+                if save.arcade.attract { "An" } else { "Aus" },
+            ),
+            Wait => Value::Choice(match save.arcade.delay {
+                15 => "15 s",
+                60 => "60 s",
+                120 => "120 s",
+                _ => "30 s",
+            }),
             Quality => Value::Choice(QUALITY[save.quality]),
             Style => Value::Choice(STYLES[save.style]),
             Camera => Value::Choice(CAMERAS[save.cam]),
@@ -248,6 +271,18 @@ impl Setting {
             Map => save.hud.minimap = !save.hud.minimap,
             Messages => save.hud.messages = !save.hud.messages,
             Animations => save.hud.animations = !save.hud.animations,
+            MenuScene => {
+                save.arcade.quality =
+                    MenuQuality::ALL[cycle(save.arcade.quality as usize, MenuQuality::ALL.len())]
+            }
+            Attract => save.arcade.attract = !save.arcade.attract,
+            Wait => {
+                let current = DELAYS
+                    .iter()
+                    .position(|&n| n == save.arcade.delay)
+                    .unwrap_or(1);
+                save.arcade.delay = DELAYS[cycle(current, DELAYS.len())];
+            }
             Quality => save.quality = cycle(save.quality, QUALITY.len()),
             Style => save.style = cycle(save.style, STYLES.len()),
             Camera => save.cam = cycle(save.cam, CAMERAS.len()),
@@ -296,6 +331,9 @@ impl Row {
 
     fn tab(self, page: Page) -> Rect {
         let z = self.area.height() / 60.0;
+        if page == Page::Arcade {
+            return Rect::from_min_size(self.area.min + vec2(290., 529.) * z, vec2(292., 48.) * z);
+        }
         Rect::from_min_size(
             self.area.min + vec2(435.0 + page as usize as f32 * 161.0, -93.0) * z,
             vec2(155.0, 48.0) * z,
@@ -310,7 +348,7 @@ impl Row {
     fn hit(self, setting: Setting, p: Pos2) -> Option<Control> {
         if matches!(
             setting,
-            Fullscreen | Motion | Map | Messages | Animations | Fov | Collisions
+            Attract | Fullscreen | Motion | Map | Messages | Animations | Fov | Collisions
         ) {
             return skew_contains(self.switch, p).then_some(Control::Switch);
         }
@@ -358,6 +396,7 @@ pub(super) struct Interaction {
 impl Interaction {
     fn items(&self) -> &'static [(Setting, &'static str)] {
         match self.page {
+            Page::Arcade => &ARCADE_ROWS,
             Page::Game => &ROWS,
             Page::Hud => &HUD_ROWS,
             Page::Visuals => &FX_ROWS,
@@ -409,12 +448,17 @@ impl Interaction {
             self.held = None;
             return true;
         }
-        if n.tab
+        let arcade = n.menu || pressed(i, egui::Key::M);
+        if (n.tab || arcade)
             && self.held.is_none()
             && !i.pointer.primary_down()
             && !i.pointer.primary_released()
         {
-            self.page = self.page.next();
+            self.page = if arcade && self.page != Page::Arcade {
+                Page::Arcade
+            } else {
+                self.page.next()
+            };
             *sel = 0;
             return false;
         }
@@ -437,6 +481,7 @@ impl Interaction {
                     if self.held.is_none()
                         && let Some(page) = Page::ALL
                             .into_iter()
+                            .chain([Page::Arcade])
                             .find(|&v| skew_contains(rows[0].tab(v), pos))
                     {
                         self.held = Some(Control::Page(page));
@@ -585,6 +630,11 @@ impl App {
                 "Präsentation",
                 rows[0].tab(Page::Staging),
             ),
+            (
+                Control::Page(Page::Arcade),
+                "Titel & Menü   M / X",
+                rows[0].tab(Page::Arcade),
+            ),
             (Control::Back, "Zurück", rows[0].back()),
         ] {
             let hot = pointer.is_some_and(|p| skew_contains(r, p))
@@ -636,7 +686,7 @@ impl App {
                 Align2::LEFT_CENTER,
                 label,
                 W::Bold,
-                if self.options.page == Page::Staging {
+                if matches!(self.options.page, Page::Staging | Page::Arcade) {
                     26.
                 } else if self.options.page == Page::Visuals {
                     30.0
@@ -648,8 +698,14 @@ impl App {
 
             row.draw(k, setting.value(&self.save), fg, hover, held);
         }
-        if self.options.page == Page::Visuals {
-            let hint = if self.save.reduced_motion {
+        if matches!(self.options.page, Page::Visuals | Page::Arcade) {
+            let hint = if self.options.page == Page::Arcade {
+                if self.save.reduced_motion {
+                    "Bewegung reduziert · Stilles Titelbild und ruhige Demokamera"
+                } else {
+                    "Die KI-Demo startet nur bei Inaktivität auf dem Titelbildschirm."
+                }
+            } else if self.save.reduced_motion {
                 "Kamera reduziert · Sichtfeld fest, keine Randlinien oder Kamerastöße"
             } else {
                 "Geschwindigkeitseffekte steuern Randlinien, Luftstrom und Drift."

@@ -73,15 +73,16 @@ impl Choice {
 }
 
 #[derive(Default)]
-struct Preview {
-    active: Option<usize>,
+pub(super) struct Preview {
+    pub(super) active: Option<usize>,
     task: Option<(usize, WorldLoad)>,
-    failed: Option<usize>,
+    pub(super) failed: Option<usize>,
     elapsed: f32,
     slow_frames: u8,
     fallback: bool,
 }
 impl Preview {
+    pub(super) fn busy(&self) -> bool { self.task.is_some() }
     // Ausreißer beim Wechsel ignorieren. Eine anhaltend langsame Vorschau
     // bleibt bis zum Verlassen der Auswahl bei den echten Rendererfotos.
     fn sample(&mut self, dt: f32) {
@@ -94,7 +95,7 @@ impl Preview {
     }
 
     // Höchstens ein laufender Bau. Keine Warteschlange veralteter Welten.
-    fn poll(&mut self, id: usize, tr: &Arc<Track>) -> Option<World> {
+    pub(super) fn poll(&mut self, id: usize, tr: &Arc<Track>) -> Option<World> {
         if let Some((key, rx)) = &self.task {
             let key = *key;
             let result = rx.try_recv();
@@ -152,6 +153,7 @@ pub(super) struct Browser {
     action: Action,
 }
 impl Browser {
+    pub(super) fn track(&self, id: usize) -> &Arc<Track> { &self.routes[id].tr }
     pub(super) fn new(tracks: Vec<Track>) -> Self {
         Self {
             routes: tracks.into_iter().map(Route::new).collect(),
@@ -389,7 +391,6 @@ impl App {
         }
         let tr = self.course.routes[key].tr.clone();
         self.course.release();
-        self.demo = false;
         self.screen = Screen::Race;
         self.track_id = id;
         self.load_error = false;

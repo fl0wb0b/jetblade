@@ -481,3 +481,45 @@ fn presentation_page_supports_mouse_pad_and_custom_settings() {
     m.click(756., 170.);
     assert_eq!(m.save.presentation.profile(), 0);
 }
+
+#[test]
+fn arcade_controls_share_mouse_keyboard_pad_and_persist_safely() {
+    let mut m = Menu::default();
+    m.click(472., 688.);
+    assert_eq!(m.state.page, Page::Arcade);
+    m.click(756., 170.);
+    assert_eq!(m.save.arcade.quality, MenuQuality::Compact);
+    m.click(736., 242.);
+    assert!(!m.save.arcade.attract);
+    for value in [60, 120, 15, 30] {
+        m.click(756., 314.);
+        assert_eq!(m.save.arcade.delay, value);
+    }
+    let mut n = Nav::default();
+    n.pad(gilrs::Button::West);
+    m.frame(vec![], n);
+    assert_eq!(m.state.page, Page::Game);
+    m.frame(
+        vec![Event::Key {
+            key: egui::Key::M,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+        Nav::default(),
+    );
+    assert_eq!(m.state.page, Page::Arcade);
+    m.frame(
+        vec![],
+        Nav {
+            dx: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(m.save.arcade.quality, MenuQuality::Minimal);
+    let saved: Save = serde_json::from_slice(&serde_json::to_vec(&m.save).unwrap()).unwrap();
+    assert_eq!(saved.arcade, m.save.arcade);
+    assert_eq!(saved.presentation, Save::default().presentation);
+    assert_eq!(saved.quality, Save::default().quality);
+}

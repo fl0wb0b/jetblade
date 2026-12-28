@@ -344,13 +344,19 @@ impl Renderer {
         }
     }
 
-    pub fn set_world(&mut self, gl: &glow::Context, w: &World) {
+    pub fn clear_world(&mut self, gl: &glow::Context) {
         unsafe {
             if let Some((m, _)) = self.world.take() {
                 gl.delete_vertex_array(m.vao);
                 gl.delete_buffer(m.vbo);
                 gl.delete_buffer(m.ibo);
             }
+        }
+    }
+
+    pub fn set_world(&mut self, gl: &glow::Context, w: &World) {
+        self.clear_world(gl);
+        unsafe {
             self.world = Some((upload(gl, &w.solid), w.look));
         }
     }
