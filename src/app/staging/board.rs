@@ -88,7 +88,6 @@ impl App {
         match action {
             Again => self.launch(self.track_id),
             Course => {
-                self.demo = true;
                 self.go(Screen::Course);
             }
             Menu => self.to_menu(),

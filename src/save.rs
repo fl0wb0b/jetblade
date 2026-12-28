@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod arcade;
+pub use arcade::{ArcadeSettings, DELAYS, MenuQuality};
 mod presentation;
 pub use presentation::{Length, Presentation};
 
@@ -176,6 +178,7 @@ pub struct Save {
     pub level: usize,
     pub fullscreen: bool,
     pub reduced_motion: bool,
+    pub arcade: ArcadeSettings,
     pub hud: HudSettings,
     pub effects: Effects,
     pub presentation: Presentation,
@@ -189,7 +192,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Self {
-        Save { preserve_source: false, music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, hud: HudSettings::default(), effects: Effects::default(), presentation: Presentation::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
+        Save { preserve_source: false, music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, arcade: ArcadeSettings::default(), hud: HudSettings::default(), effects: Effects::default(), presentation: Presentation::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
     }
 }
 

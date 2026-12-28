@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
+mod arcade;
 mod course;
 mod effects;
 mod grid;
@@ -32,6 +33,7 @@ const LEVELS: [&str; 3] = ["Novize", "Profi", "Meister"];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
+    Title,
     Main,
     Craft,
     Tune,
@@ -100,6 +102,7 @@ struct Nav {
     back: bool,
     tab: bool,
     start: bool,
+    menu: bool,
 }
 
 impl Nav {
@@ -112,6 +115,7 @@ impl Nav {
                 self.start = true;
             }
             Button::East => self.back = true,
+            Button::West => self.menu = true,
             Button::North => self.tab = true,
             Button::DPadUp => self.dy = -1,
             Button::DPadDown => self.dy = 1,
@@ -135,7 +139,7 @@ pub struct App {
     course: course::Browser,
     mode: Mode,
     race: Option<Race>,
-    demo: bool,
+    arcade: arcade::Arcade,
     loading: Option<WorldLoad>,
     cup: Option<Cup>,
     track_id: Option<usize>,
@@ -144,7 +148,6 @@ pub struct App {
     acc: f32,
     time: f32,
     cams: Vec<Cam>,
-    demo_cut: f32,
     parts: Vec<Particle>,
     motion: Vec<effects::Motion>,
     contacts: effects::Contacts,
@@ -238,14 +241,14 @@ impl App {
             audio: Audio::new(!quiet),
             pads: if quiet { None } else { gilrs::Gilrs::new().ok() },
             save,
-            screen: Screen::Main,
+            screen: Screen::Title,
             sel: 0,
             options: Default::default(),
             main_sel: 0,
             course: course::Browser::new(tracks),
             mode: Mode::Cup,
             race: None,
-            demo: true,
+            arcade: arcade::Arcade::new(if quiet { 1 } else { seed }),
             loading: None,
             cup: None,
             track_id: Some(0),
@@ -254,7 +257,6 @@ impl App {
             acc: 0.0,
             time: 0.0,
             cams: vec![],
-            demo_cut: 0.0,
             parts: Vec::with_capacity(effects::PARTICLES),
             motion: Vec::with_capacity(30),
             contacts: Default::default(),
@@ -292,11 +294,8 @@ impl App {
         if app.save.fullscreen && !quiet {
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
         }
-        let demo_track = if quiet { 0 } else { seed as usize % TRACKS.len() };
         if let Some(v) = show {
             app.debug_view(&v);
-        } else {
-            app.start_load(Some(demo_track));
         }
         app
     }
@@ -309,6 +308,16 @@ impl App {
             self.save.style = s;
         }
         match p[0] {
+            "titel" | "hauptmenü" | "hauptmenue" | "demo" => {
+                if self.shot.is_some() {
+                    self.arcade.preview_view(&mut self.save, &p);
+                    if p[0].starts_with("haupt") {
+                        self.main_sel = (n(1, 0.) as usize).min(8);
+                        self.go(Screen::Main);
+                    }
+                }
+                return;
+            }
             "gleiter" => {
                 self.go(Screen::Craft);
                 self.save.craft[0] = n(1, 0.0) as usize % 30;
@@ -337,7 +346,7 @@ impl App {
             "optionen" => self.screen = Screen::Options,
             "hilfe" => self.screen = Screen::Help,
             "zeiten" => self.screen = Screen::Records,
-            "tasten" => {}
+            "tasten" => self.go(Screen::Main),
             k => {
                 self.mode = match k {
                     "duell" => Mode::Duel,
@@ -349,7 +358,6 @@ impl App {
                 if self.mode == Mode::Cup {
                     self.cup = Some(Cup::new(0));
                 }
-                self.demo = false;
                 self.auto = true;
                 self.screen = Screen::Race;
                 self.jump = Some(n(2, 10.0));
@@ -367,7 +375,6 @@ impl App {
                 }
             }
         }
-        self.start_load(Some(0));
     }
 
     fn start_load(&mut self, id: Option<usize>) {
@@ -408,20 +415,17 @@ impl App {
         self.new_best = false;
         self.ghost_rec.clear();
         self.ghost = None;
-        let humans = if self.demo { 0 } else if self.mode == Mode::Duel { 2 } else { 1 };
-        let grid = grid::build(&mut self.rng, self.mode, self.demo, &self.save, humans, self.cup.as_mut());
-        let mut r = Race::new(tr, if self.demo { Mode::Knockout } else { self.mode }, LAPS, if self.demo { 2 } else { self.save.level }, &grid, (self.rng.next() * 1e6) as u32);
-        if self.mode == Mode::Knockout && !self.demo {
+        let humans = if self.mode == Mode::Duel { 2 } else { 1 };
+        let grid = grid::build(&mut self.rng, self.mode, false, &self.save, humans, self.cup.as_mut());
+        let mut r = Race::new(tr, self.mode, LAPS, self.save.level, &grid, (self.rng.next() * 1e6) as u32);
+        if self.mode == Mode::Knockout {
             for s in r.ships.iter_mut().filter(|s| s.human.is_none()) {
                 s.energy = 48.0;
             }
         }
-        self.stage = staging::Stage::start(&r, self.save.presentation, !self.demo && self.jump.is_none());
+        self.stage = staging::Stage::start(&r, self.save.presentation, self.jump.is_none());
         self.stage.capture_confirm(&self.pads);
         self.assign_pads();
-        if self.demo {
-            r.rolling(11.0);
-        }
         if let Some(t) = self.jump.take() {
             r.rolling(t);
             if t > 45.0 {
@@ -429,7 +433,7 @@ impl App {
                 self.screen = Screen::Results;
             }
         }
-        if self.mode == Mode::Time && !self.demo {
+        if self.mode == Mode::Time {
             if let Some(rec) = self.record_key().and_then(|k| self.save.records.get(&k)) {
                 if rec.ghost.len() >= 2 {
                     self.ghost = Some((rec.ghost_craft.min(29), rec.ghost.clone()));
@@ -440,7 +444,6 @@ impl App {
         self.dashboard = hud::Dashboard::new(self.ghost.as_ref().map(|(_, g)| g.as_slice()), record);
         let views = humans.max(1);
         self.cams = (0..views).map(|_| Cam::new()).collect();
-        self.demo_cut = 0.0;
         self.motion.clear();
         self.motion.extend(r.ships.iter().map(effects::Motion::new));
         self.race = Some(r);
@@ -460,7 +463,7 @@ impl App {
         }
         if s.browser() {
             self.stage = Default::default();
-            // Auch ein verspätetes Ergebnis des Demo-Laders darf hier kein Race erzeugen.
+            self.arcade.release();
             self.loading = None;
             self.race = None;
             if !self.screen.browser() {
@@ -468,10 +471,9 @@ impl App {
             }
             self.frame_poses.clear();
             self.course.enter();
-        } else if s == Screen::Main && self.screen.hangar()
-            && self.race.is_none() && self.loading.is_none()
-        {
-            self.start_load(self.track_id);
+        }
+        if matches!(s, Screen::Title | Screen::Main) {
+            self.arcade.enter(s, self.main_sel);
         }
         self.screen = s;
         self.sel = match s {
@@ -482,16 +484,24 @@ impl App {
 
     fn to_menu(&mut self) {
         self.paused = false;
-        self.demo = true;
         self.cup = None;
         self.auto = false;
+        self.race = None;
+        self.loading = None;
+        self.stage = Default::default();
+        self.frame_poses.clear();
+        self.parts.clear();
+        self.motion.clear();
+        self.cams.clear();
+        self.ghost = None;
+        self.ghost_rec.clear();
+        self.flash = 0.;
+        self.arcade.discard = true;
+        self.reset_input();
         self.go(Screen::Main);
-        let t = (self.rng.next() * 11.9) as usize;
-        self.start_load(Some(t));
     }
 
     fn launch(&mut self, id: Option<usize>) {
-        self.demo = false;
         self.screen = Screen::Race;
         self.start_load(id);
     }
@@ -504,10 +514,12 @@ impl App {
                 .poll(ctx, &mut self.pads, self.mode == Mode::Duel);
             return Nav::default();
         }
+        self.arcade.pad_edge = false;
+        self.arcade.pad_held = false;
         let mut n = ctx.input(|i| {
             self.options.begin_frame(i);
             let change = |key| {
-                if matches!(self.screen, Screen::Options | Screen::Race | Screen::Results)
+                if matches!(self.screen, Screen::Options | Screen::Race | Screen::Results | Screen::Title | Screen::Main | Screen::Help | Screen::Records)
                     || self.paused
                     || self.screen.browser()
                         && matches!(key, Key::Enter | Key::Space | Key::Escape | Key::Backspace)
@@ -517,7 +529,7 @@ impl App {
                     i.key_pressed(key)
                 }
             };
-            let p = |k| i.key_pressed(k) as i32;
+            let p = |k| (if self.screen.front() { options::pressed(i, k) } else { i.key_pressed(k) }) as i32;
             Nav {
                 dx: change(Key::ArrowRight) as i32 + change(Key::D) as i32
                     - change(Key::ArrowLeft) as i32
@@ -527,12 +539,14 @@ impl App {
                 back: change(Key::Escape) || change(Key::Backspace),
                 tab: change(Key::Tab),
                 start: options::pressed(i, Key::Escape),
+                menu: false,
             }
         });
         if let Some(g) = &mut self.pads {
             use gilrs::{Axis, EventType};
             while let Some(e) = g.next_event() {
                 if let EventType::ButtonPressed(b, _) = e.event {
+                    self.arcade.pad_edge = true;
                     n.pad(b);
                 }
             }
@@ -544,7 +558,16 @@ impl App {
                     st = v;
                 }
             }
+            if self.screen.front() {
+                let right = g.gamepads().any(|(_, p)|
+                    p.value(Axis::RightStickX).abs().max(p.value(Axis::RightStickY).abs()) > 0.6);
+                self.arcade.pad_edge |= right && !self.arcade.right_held;
+                self.arcade.right_held = right;
+                self.arcade.pad_held = st != (0, 0) || right ||
+                    g.gamepads().any(|(_, p)| p.state().buttons().any(|(_, b)| b.is_pressed()));
+            }
             if st != self.stick_was {
+                self.arcade.pad_edge |= st != (0, 0);
                 if st.0 != 0 && st.0 != self.stick_was.0 {
                     n.dx = st.0;
                 }
@@ -688,14 +711,14 @@ impl App {
 
     fn run(&mut self, dt: f32) {
         if self.stage.intro() || self.screen == Screen::Results { return; }
-        let auto = self.demo || self.auto;
+        let auto = self.auto;
         let Some(mut r) = self.race.take() else { return };
         self.acc += simulation_delta(dt);
         while self.acc >= DT {
             self.acc -= DT;
             let first = r.events.len();
             r.step(&self.pend, auto);
-            if !self.demo && !self.stage.closed { self.stage.telemetry.observe(&r); }
+            if !self.stage.closed { self.stage.telemetry.observe(&r); }
             for e in &r.events[first..] {
                 if let Event::Kick(i) = e {
                     self.motion[*i].kick();
@@ -709,7 +732,7 @@ impl App {
                 p.spin = false;
                 p.ram = 0.0;
             }
-            if self.mode == Mode::Time && !self.demo && r.time >= 0.0 {
+            if self.mode == Mode::Time && r.time >= 0.0 {
                 let i = r.ships.iter().position(|s| s.human == Some(0)).unwrap_or(0);
                 let s = &r.ships[i];
                 if s.finish.is_none() && self.ghost_rec.len() as f32 <= r.time * 30.0 && self.ghost_rec.len() < MAX_GHOST_FRAMES {
@@ -720,20 +743,12 @@ impl App {
         r.lag = self.acc;
         let mut ev = std::mem::take(&mut r.events);
         self.race = Some(r);
-        if !self.demo {
-            self.update_hud();
-        }
+        self.update_hud();
         for e in ev.drain(..) {
             self.event(e);
         }
         self.race.as_mut().unwrap().events = ev;
         let r = self.race.as_ref().unwrap();
-        if self.demo {
-            if r.time > 75.0 || r.ships.iter().filter(|s| s.active()).count() < 12 {
-                self.to_demo_restart();
-            }
-            return;
-        }
         // Die ursprüngliche Auslaufzeit bleibt Teil der Wertung. Auch nach
         // einem Skip dürfen KI-Plätze erst an dieser Grenze verbucht werden.
         if staging::complete(r) {
@@ -741,11 +756,6 @@ impl App {
             if !self.stage.closed { self.close_race(); }
             self.finalize();
         }
-    }
-
-    fn to_demo_restart(&mut self) {
-        let t = (self.rng.next() * 11.9) as usize;
-        self.start_load(Some(t));
     }
 
     /// Persönliche Rekorde genau einmal am gemeinsamen Rennende festhalten.
@@ -799,14 +809,13 @@ impl App {
 
     fn event(&mut self, e: Event) {
         let Some(r) = &self.race else { return };
-        let quiet = self.demo;
         let who = |i: usize| r.ships[i].human;
         let near = |i: usize| -> f32 {
             let mut v = 0.0f32;
             for h in r.ships.iter().filter(|s| s.human.is_some()) {
                 v = v.max(1.0 - r.track.delta(h.s, r.ships[i].s).abs() / 110.0);
             }
-            if quiet { 0.0 } else { v.max(0.0) }
+            v.max(0.0)
         };
         let vel = |i: usize| {
             let s = &r.ships[i];
@@ -821,9 +830,7 @@ impl App {
         let name = |i: usize| CRAFTS[r.ships[i].craft].name;
         match e {
             Event::Countdown(c) => {
-                if !quiet {
-                    self.audio.play(if c == 0 { Sfx::Go } else { Sfx::Beep }, 1.0, 0.0);
-                }
+                self.audio.play(if c == 0 { Sfx::Go } else { Sfx::Beep }, 1.0, 0.0);
             }
             Event::Boost(i) => {
                 if let Some(h) = who(i) {
@@ -957,22 +964,18 @@ impl App {
 
     fn cameras(&mut self, dt: f32) {
         let Some(r) = &self.race else { return };
-        let demo = self.demo;
-        if demo {
-            self.demo_cut -= dt;
-        }
         for h in 0..self.cams.len() {
-            if !demo && self.cams[h].spectate(r, h, self.save.reduced_motion, dt) {
+            if self.cams[h].spectate(r, h, self.save.reduced_motion, dt) {
                 continue;
             }
-            let i = if demo { r.order[2.min(r.order.len() - 1)] } else { r.ships.iter().position(|s| s.human == Some(h)).unwrap_or(0) };
+            let i = r.ships.iter().position(|s| s.human == Some(h)).unwrap_or(0);
             let s = &r.ships[i];
             let p = &self.frame_poses[i];
             let tr = r.track.at(s.s + s.vs * r.lag);
             let c = &mut self.cams[h];
             c.shake = (c.shake - dt * 2.4).max(0.0);
             let sp = (s.vs / 260.0).clamp(0.0, 1.6);
-            let orbit = demo || s.finish.is_some() && !self.auto;
+            let orbit = s.finish.is_some() && !self.auto;
             if s.state != State::Racing {
                 let to = (p.pos - c.pos).normalize_or_zero();
                 c.fwd = c.fwd.lerp(to, (4.0 * dt).min(1.0)).normalize_or(Vec3::Z);
@@ -980,20 +983,18 @@ impl App {
                 continue;
             }
             if orbit {
-                let a = if demo { 2.45 + (self.time * 0.13).sin() * 0.45 }
-                    else if self.save.reduced_motion { 2.5 }
+                let a = if self.save.reduced_motion { 2.5 }
                     else { 2.5 + (self.time * 0.4).sin() * 0.5 };
-                let dist = if demo { 13.0 } else { 12.5 };
-                let hgt = if demo { 3.6 } else { 3.2 };
+                let dist = 12.5;
+                let hgt = 3.2;
                 let d = -p.fwd * a.cos() + p.right * a.sin();
-                let up = if demo { p.up } else { c.up.lerp(p.up, (6.0 * dt).min(1.0)).normalize() };
+                let up = c.up.lerp(p.up, (6.0 * dt).min(1.0)).normalize();
                 let at = p.pos + d * dist + up * hgt;
-                let aim = if demo { p.pos - p.right * 1.0 + up * 0.6 } else { p.pos + up * 1.2 };
+                let aim = p.pos + up * 1.2;
                 c.pos = at;
                 c.fwd = (aim - at).normalize();
                 c.up = up;
-                c.fov = if demo { 58.0 }
-                    else { effects::ease(c.fov, 62.0, 4.0, dt) };
+                c.fov = effects::ease(c.fov, 62.0, 4.0, dt);
                 c.fresh = true;
                 continue;
             }
@@ -1031,7 +1032,11 @@ impl App {
         sc.quality = self.save.quality;
         sc.style = self.save.style;
         sc.showroom = false;
-        self.fill_scene(px, sc);
+        if self.screen.front() {
+            self.arcade.scene(sc, px, &self.course, &self.nozzles, &self.save);
+        } else {
+            self.fill_scene(px, sc);
+        }
         self.last_scene = Some(scene.clone());
         scene
     }
@@ -1092,19 +1097,19 @@ impl App {
             let (cam, fwd, up, flow, warn, focus, skip) = if c.watching {
                 (c.pos, c.fwd, c.up, Vec3::ZERO, 0., c.pos + c.fwd * 36., None)
             } else {
-                let i = if self.demo { r.order[2.min(r.order.len() - 1)] } else { self.me(v) };
+                let i = self.me(v);
                 let s = &r.ships[i];
-                let racing = !self.demo && s.active() && (s.finish.is_none() || self.auto) && r.time >= 0.0;
+                let racing = s.active() && (s.finish.is_none() || self.auto) && r.time >= 0.0;
                 let fx = self.motion[i].camera(&self.save, racing);
                 let sh = if self.save.reduced_motion { 0.0 } else { c.shake * c.shake * 0.115 };
                 let t = self.time;
                 let rr = c.fwd.cross(c.up).normalize();
                 let cam = c.pos + rr * (t * 71.0).sin() * sh + c.up * (t * 93.0).cos() * sh;
-                let pitch = if self.demo || s.finish.is_some() && !self.auto || !s.active() { 0.0 } else { [0.10, 0.14, 0.02][self.save.cam.min(2)] };
+                let pitch = if s.finish.is_some() && !self.auto || !s.active() { 0.0 } else { [0.10, 0.14, 0.02][self.save.cam.min(2)] };
                 let fwd = (c.fwd - c.up * (pitch - fx.pitch)).normalize();
                 let up = (c.up + rr * fx.bank).normalize();
-                let skip = (!self.demo && self.save.cam == 2 && s.active() && s.finish.is_none()).then_some(i);
-                let warn = if !self.demo && s.active() && s.energy < 25.0 && s.finish.is_none() { (1.0 - s.energy / 25.0) * if self.save.reduced_motion { 0.55 } else { 0.6 + 0.4 * (t * 9.0).sin() } } else { 0.0 };
+                let skip = (self.save.cam == 2 && s.active() && s.finish.is_none()).then_some(i);
+                let warn = if s.active() && s.energy < 25.0 && s.finish.is_none() { (1.0 - s.energy / 25.0) * if self.save.reduced_motion { 0.55 } else { 0.6 + 0.4 * (t * 9.0).sin() } } else { 0.0 };
                 let focus = s.vs.max(0.0) * 0.12 + 30.0;
                 let focus = r.track.at(s.s + focus).pos.lerp(c.pos, 0.35);
                 (cam, fwd, up, fx.flow, warn, focus, skip)
@@ -1322,49 +1327,6 @@ impl App {
         k.text(pos2(full.left() + 56.0 * k.k, full.bottom() - 26.0 * k.k), Align2::LEFT_BOTTOM, s, W::Medium, 22.0, DIM);
     }
 
-    fn menu_main(&mut self, ctx: &egui::Context, k: &Ink, full: Rect, n: Nav) {
-        let z = k.k;
-        k.fade_x(Rect::from_min_max(full.min, pos2(full.left() + 760.0 * z, full.bottom())), a(INK, 0.9), a(INK, 0.0));
-        let x = full.left() + 56.0 * z;
-        k.slant(pos2(x, full.top() + 34.0 * z), Align2::LEFT_TOP, "Jetblade", W::Black, 128.0, PAPER);
-        let items = ["Cup fahren", "Einzelrennen", "Zeitfahren", "Abräumer", "Duell zu zweit", "Bestzeiten", "Einstellungen", "Steuerung", "Beenden"].map(String::from);
-        let info = [
-            "Vier Rennen mit Punktewertung",
-            "Strecke selbst wählen oder zufällig",
-            "Ohne Gegner, gegen deine Bestzeit",
-            "In 150 Sekunden möglichst viele Gegner ausschalten",
-            "Zwei Spieler, geteilter Bildschirm",
-            "",
-            "",
-            "",
-            "",
-        ];
-        let hit = self.list(ctx, k, pos2(x - 14.0 * z, full.top() + 232.0 * z), 380.0, &items, n, 41.0);
-        self.main_sel = self.sel;
-        k.text(
-            full.max - vec2(48.0, 26.0) * z,
-            Align2::RIGHT_BOTTOM,
-            concat!("v", env!("CARGO_PKG_VERSION"), env!("JETBLADE_GIT_SUFFIX")),
-            W::Medium,
-            21.0,
-            DIM,
-        );
-        k.text(pos2(x + 4.0 * z, full.bottom() - 26.0 * z), Align2::LEFT_BOTTOM, if self.load_error { "Strecke konnte nicht geladen werden – erneut versuchen." } else { info[self.sel] }, W::Medium, 25.0, if self.load_error { RED } else { PAPER });
-        if let Some(i) = hit {
-            match i {
-                0..=4 => {
-                    self.mode = [Mode::Cup, Mode::Single, Mode::Time, Mode::Knockout, Mode::Duel][i];
-                    self.course.select(0);
-                    self.go(Screen::Craft);
-                }
-                5 => self.go(Screen::Records),
-                6 => self.go(Screen::Options),
-                7 => self.go(Screen::Help),
-                _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            }
-        }
-    }
-
     fn menu_help(&mut self, k: &Ink, full: Rect, n: Nav) {
         let z = k.k;
         k.p.rect_filled(full, 0.0, a(INK, 0.78));
@@ -1496,7 +1458,6 @@ impl eframe::App for App {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.loading = None;
                     self.load_error = true;
-                    self.demo = true;
                     self.cup = None;
                     self.paused = false;
                     self.go(Screen::Main);
@@ -1504,12 +1465,20 @@ impl eframe::App for App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        // Look überall mit V umschalten
-        if ctx.input(|i| {
+        if matches!(self.screen, Screen::Help | Screen::Records)
+            && ctx.input(|i| i.focused && i.pointer.secondary_pressed()) {
+            nav.back = true;
+        }
+        // Titel und Demo konsumieren die Eingabe vor globalen Kürzeln.
+        let in_title = self.screen == Screen::Title;
+        if self.screen.front() {
+            self.front_input(&ctx, full, &mut nav, dt);
+        }
+        if !in_title && self.screen != Screen::Title && !self.arcade.suppress(self.screen) && ctx.input(|i| {
             if self.screen == Screen::Options {
                 self.options.allows_shortcut(i, nav) && options::pressed(i, Key::V)
             } else {
-                i.key_pressed(Key::V)
+                options::pressed(i, Key::V)
             }
         }) {
             self.save.style = (self.save.style + 1) % 4;
@@ -1523,11 +1492,11 @@ impl eframe::App for App {
         let intro = self.stage.intro();
         let focused = ctx.input(|i| i.focused) || self.shot.is_some() && self.auto;
         let click = ctx.input(|i| i.pointer.primary_pressed());
-        if racing && !self.demo && !self.stage.block_south.is_empty() {
+        if racing && !self.stage.block_south.is_empty() {
             self.stage.block_south.retain(|id| self.pads.as_ref().is_some_and(|g|
                 g.gamepads().any(|(i,p)| i == *id && p.is_pressed(gilrs::Button::South))));
         }
-        if racing && !self.demo && !self.paused {
+        if racing && !self.paused {
             // Im Vorspann ist Pad-Start wie Süd eine Bestätigung, Escape bleibt Pause.
             if (!focused || nav.start && !(intro && nav.ok)) && !self.stage.closed {
                 self.paused = true;
@@ -1554,7 +1523,7 @@ impl eframe::App for App {
             }
         }
         let presenting = self.screen.hangar() || self.screen.browser() || self.screen == Screen::Results;
-        let still = self.paused || presenting || intro;
+        let still = self.paused || presenting || intro || self.race.is_none();
         if !still {
             effects::advance(&mut self.parts, sim_dt);
             self.run(sim_dt);
@@ -1587,7 +1556,7 @@ impl eframe::App for App {
         // Ton
         let mut eng = Engine::default();
         let mut song = 0;
-        if let (Some(r), false) = (&self.race, self.demo) {
+        if let Some(r) = &self.race {
             song = env_song(r.track.env);
             let s = &r.ships[self.me(0)];
             let vs = s.vs;
@@ -1632,13 +1601,19 @@ impl eframe::App for App {
             None
         };
         let scene = self.scene(px);
-        if !scene.views.is_empty() {
+        let clear = std::mem::take(&mut self.arcade.discard);
+        if clear && scene.views.is_empty() {
+            self.gpu.lock().unwrap().pending = None;
+        }
+        if !scene.views.is_empty() || clear {
             let gpu = self.gpu.clone();
             p.add(egui::PaintCallback {
                 rect: full,
                 callback: Arc::new(egui_glow::CallbackFn::new(move |_, painter| {
                     let mut g = gpu.lock().unwrap();
                     let gl = painter.gl();
+                    if clear { g.r.clear_world(gl); }
+                    if scene.views.is_empty() { return; }
                     if let Some(w) = g.pending.take() {
                         g.r.set_world(gl, &w);
                     }
@@ -1660,7 +1635,7 @@ impl eframe::App for App {
             }
         }
         match self.screen {
-            Screen::Main => self.menu_main(&ctx, &k, full, nav),
+            Screen::Title | Screen::Main => self.paint_front(&ctx, &k, full),
             Screen::Craft | Screen::Tune => {
                 self.paint_hangar(&p, full);
                 if let Some(screen) = next {
@@ -1693,7 +1668,7 @@ impl eframe::App for App {
         }
 
         // Prüfbild
-        if self.race.is_some() || self.screen.browser() || self.shot.is_none() {
+        if self.screen != Screen::Race || self.race.is_some() || self.shot.is_none() {
             self.frames += 1;
         }
         let ready = match self.script.iter().map(|q| q.0).max() {
@@ -1716,7 +1691,11 @@ impl eframe::App for App {
         if *self.shot_done.lock().unwrap() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if self.screen.browser() && self.save.reduced_motion && self.shot.is_none() {
+        if self.screen.front() && !focused && self.shot.is_none() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        } else if self.screen.front() && self.arcade.still(&self.save) && self.shot.is_none() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(25));
+        } else if self.screen.browser() && self.save.reduced_motion && self.shot.is_none() {
             ctx.request_repaint_after(std::time::Duration::from_millis(40));
         } else {
             ctx.request_repaint();
