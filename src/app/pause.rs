@@ -66,18 +66,23 @@ impl App {
         k.slant(
             pos2(x, full.top() + 130.0 * z),
             Align2::LEFT_TOP,
-            "Pause",
+            if self.online.on() { "Menü" } else { "Pause" },
             W::Black,
             96.0,
             PAPER,
         );
-        let items = [
-            "Weiterfahren",
-            "Einstellungen",
-            "Neu starten",
-            "Rennen verlassen",
-        ]
-        .map(String::from);
+        let mut items = vec!["Weiterfahren".into(), "Einstellungen".into(), "Neu starten".into(), "Rennen verlassen".into()];
+        if self.online.on() {
+            items.remove(2);
+            k.text(
+                pos2(x, full.top() + 480.0 * z),
+                Align2::LEFT_TOP,
+                "Das Rennen läuft weiter. Wer es verlässt, verlässt auch die Lobby.",
+                W::Medium,
+                26.0,
+                PAPER,
+            );
+        }
         let cup = self.cup.as_ref().map(|c| c.tries);
         if let Some(t) = cup {
             k.text(
@@ -108,6 +113,7 @@ impl App {
         match hit {
             Some(0) => self.resume(ctx),
             Some(SETTINGS) => self.go(Screen::Options),
+            Some(2) if self.online.on() => self.leave_online(None),
             Some(2) if cup != Some(0) => {
                 if let Some(c) = &mut self.cup {
                     c.tries -= 1;

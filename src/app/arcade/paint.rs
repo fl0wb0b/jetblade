@@ -40,10 +40,10 @@ fn origin(r: Rect) -> Pos2 {
 }
 pub(super) fn row(r: Rect, j: usize) -> Rect {
     let z = scale(r);
-    let gap = if j < 5 { 0. } else { 16. };
+    let gap = if j < 6 { 0. } else { 16. };
     Rect::from_min_size(
-        origin(r) + vec2(-9., 148. + j as f32 * 54. + gap) * z,
-        vec2(424., 50.) * z,
+        origin(r) + vec2(-9., 148. + j as f32 * 49. + gap) * z,
+        vec2(424., 45.) * z,
     )
 }
 fn label(k: &Ink, at: Pos2, align: Align2, s: &str, size: f32, c: Color32) {
@@ -195,13 +195,13 @@ impl Arcade {
                 k.skew(area.translate(vec2(0., 3.) * z), BASE);
                 k.skew(area, GOLD);
                 k.skew(
-                    Rect::from_min_size(area.min - vec2(12., 0.) * z, vec2(17., 50.) * z),
+                    Rect::from_min_size(area.min - vec2(12., 0.) * z, vec2(17., 45.) * z),
                     GOLD,
                 );
                 stripes(k, area.right_center() - vec2(52., 0.) * z, BASE);
             }
             let color = if active { BASE } else { WHITE };
-            let size = if j < 5 { 34. } else { 30. };
+            let size = if j < 6 { 33. } else { 29. };
             let pt = at + vec2(28. + shift, -1.) * z;
             if active {
                 k.p.text(pt, LEFT, item.label, font(W::Black, size * z), color);

@@ -171,6 +171,7 @@ impl Guest {
         self.run = None;
     }
 
+    #[cfg(test)]
     pub fn racing(&self) -> bool {
         self.run.is_some()
     }
@@ -199,6 +200,10 @@ impl Guest {
         let mut ships = vec![];
         while !b.0.is_empty() {
             ships.push(get_ship(&mut b)?);
+        }
+        // Solange niemand hinsieht, etwa in der Wertung, nicht endlos sammeln
+        if run.snaps.len() >= 64 {
+            run.snaps.remove(0);
         }
         run.snaps.push(Snap { tick, away, lanes, ships });
         // Das am schnellsten zugestellte Paket verrät die Uhr des Hosts am genauesten.
