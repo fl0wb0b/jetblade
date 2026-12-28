@@ -30,6 +30,13 @@ enum Setting {
     Fov,
     Trails,
     Collisions,
+    Profile,
+    TrackIntro,
+    Grid,
+    Drivers,
+    Lights,
+    Finish,
+    Awards,
 }
 
 use Setting::*;
@@ -51,6 +58,15 @@ const HUD_ROWS: [(Setting, &str); 7] = [
     (Map, "Minimap"),
     (Messages, "Rennmeldungen"),
     (Animations, "HUD-Animationen"),
+];
+const STAGE_ROWS: [(Setting, &str); 7] = [
+    (Profile, "Profil"),
+    (TrackIntro, "Streckenintro"),
+    (Grid, "Startaufstellung"),
+    (Drivers, "Fahrerpräsentation"),
+    (Lights, "Countdown"),
+    (Finish, "Zieleinlauf"),
+    (Awards, "Siegerehrung"),
 ];
 const FX_ROWS: [(Setting, &str); 4] = [
     (Speed, "Geschwindigkeitseffekte"),
@@ -76,10 +92,11 @@ pub(super) enum Page {
     Game,
     Hud,
     Visuals,
+    Staging,
 }
 
 impl Page {
-    const ALL: [Self; 3] = [Self::Game, Self::Hud, Self::Visuals];
+    const ALL: [Self; 4] = [Self::Game, Self::Hud, Self::Visuals, Self::Staging];
 
     fn next(self) -> Self {
         Self::ALL[(self as usize + 1) % Self::ALL.len()]
@@ -113,6 +130,19 @@ impl Setting {
                 let (v, min, max) = self.range(save);
                 Value::Slider(v, (v - min) as f32 / (max - min) as f32)
             }
+            Profile => Value::Choice(
+                ["Vollständig", "Kompakt", "Minimal", "Individuell"][save.presentation.profile()],
+            ),
+            TrackIntro => Value::Choice(save.presentation.track.label("Aus")),
+            Grid => Value::Choice(save.presentation.grid.label("Aus")),
+            Drivers => Value::Choice(save.presentation.drivers.label("Aus")),
+            Lights => Value::Choice(if save.presentation.hybrid {
+                "Hybrid"
+            } else {
+                "Einfach"
+            }),
+            Finish => Value::Choice(save.presentation.finish.label("Einblendung")),
+            Awards => Value::Choice(save.presentation.awards.label("Statisch")),
             Speed => Value::Choice(LEVELS[level_index(save.effects.speed)].1),
             Trails => Value::Choice(LEVELS[level_index(save.effects.trails)].1),
             Fov | Collisions => {
@@ -197,6 +227,13 @@ impl Setting {
             Music | Effects | Size | Background | Text => {
                 return self.set(save, self.range(save).0 + direction * 5);
             }
+            Profile => save.presentation.cycle(direction),
+            TrackIntro => save.presentation.track.step(direction),
+            Grid => save.presentation.grid.step(direction),
+            Drivers => save.presentation.drivers.step(direction),
+            Lights => save.presentation.hybrid = !save.presentation.hybrid,
+            Finish => save.presentation.finish.step(direction),
+            Awards => save.presentation.awards.step(direction),
             Speed | Trails => {
                 let level = if matches!(self, Speed) {
                     &mut save.effects.speed
@@ -324,6 +361,7 @@ impl Interaction {
             Page::Game => &ROWS,
             Page::Hud => &HUD_ROWS,
             Page::Visuals => &FX_ROWS,
+            Page::Staging => &STAGE_ROWS,
         }
     }
 
@@ -542,6 +580,11 @@ impl App {
                 "Effekte",
                 rows[0].tab(Page::Visuals),
             ),
+            (
+                Control::Page(Page::Staging),
+                "Präsentation",
+                rows[0].tab(Page::Staging),
+            ),
             (Control::Back, "Zurück", rows[0].back()),
         ] {
             let hot = pointer.is_some_and(|p| skew_contains(r, p))
@@ -564,7 +607,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 label,
                 W::Black,
-                28.0,
+                if label == "Präsentation" { 22. } else { 28.0 },
                 if bg == INK { PAPER } else { INK },
             );
         }
@@ -593,7 +636,9 @@ impl App {
                 Align2::LEFT_CENTER,
                 label,
                 W::Bold,
-                if self.options.page == Page::Visuals {
+                if self.options.page == Page::Staging {
+                    26.
+                } else if self.options.page == Page::Visuals {
                     30.0
                 } else {
                     36.0

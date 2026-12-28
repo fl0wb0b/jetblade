@@ -448,11 +448,33 @@ fn effects_page_cycles_with_pad_and_persists_all_four_rows() {
     assert_eq!(m.save.effects.speed, FxLevel::Off);
     let mut n = Nav::default();
     n.pad(gilrs::Button::North);
-    for page in [Page::Game, Page::Hud, Page::Visuals] {
+    for page in [Page::Staging, Page::Game, Page::Hud, Page::Visuals] {
         m.frame(vec![], n);
         assert_eq!(m.state.page, page);
     }
     let fresh: Save = serde_json::from_slice(&serde_json::to_vec(&m.save).unwrap()).unwrap();
     assert_eq!(fresh.effects, m.save.effects);
     assert_eq!(fresh.hud, Save::default().hud);
+}
+
+#[test]
+fn presentation_page_supports_mouse_pad_and_custom_settings() {
+    let mut m = Menu::default();
+    m.click(1040., 71.);
+    assert_eq!(m.state.page, Page::Staging);
+    m.click(756., 170.);
+    assert_eq!(m.save.presentation.profile(), 1);
+    let mut n = Nav::default();
+    n.pad(gilrs::Button::DPadDown);
+    m.frame(vec![], n);
+    let mut n = Nav::default();
+    n.pad(gilrs::Button::South);
+    m.frame(vec![], n);
+    assert_eq!(m.save.presentation.profile(), 3);
+    for row in 2..7 {
+        m.click(756., 170. + row as f32 * 72.);
+    }
+    assert_eq!(m.save.presentation.profile(), 2);
+    m.click(756., 170.);
+    assert_eq!(m.save.presentation.profile(), 0);
 }

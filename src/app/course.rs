@@ -381,6 +381,7 @@ impl App {
             points: [0; 30],
             tries: 3,
             counted: false,
+            history: vec![],
         });
         if self.shot.is_none() {
             self.save.store();
@@ -405,5 +406,37 @@ impl App {
         } else {
             self.loading = pending.map(|(_, rx)| rx);
         }
+    }
+}
+
+pub(super) fn fly(tr: &Track, id: Option<usize>, t: f32, rect: [i32; 4]) -> View {
+    camera::fly(tr, id.unwrap_or(TRACKS.len()), t, rect)
+}
+pub(super) fn color(cup: usize) -> Color32 {
+    SERIES[cup].light
+}
+pub(super) fn logo(k: &Ink, cup: usize, center: Pos2, radius: f32) {
+    paint::emblem(k, center, radius, &SERIES[cup], 1.);
+}
+pub(super) fn distance(m: f32) -> String {
+    km(m)
+}
+pub(super) fn records(save: &Save, id: usize, trial: bool) -> [String; 2] {
+    best(save, id, trial)
+}
+impl Browser {
+    pub(super) fn preview_card(
+        &self,
+        k: &Ink,
+        id: usize,
+        image: Rect,
+        map: Rect,
+        accent: Color32,
+    ) -> (&str, String) {
+        self.photo(k, id, image, 1.);
+        let route = &self.routes[id];
+        k.p.rect_filled(map, 0., a(INK, 0.9));
+        route.draw_map(k, map.shrink(8. * k.k), 0., accent);
+        (&route.character, route.distance(Mode::Cup))
     }
 }

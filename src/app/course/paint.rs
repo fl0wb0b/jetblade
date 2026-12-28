@@ -58,7 +58,7 @@ fn colors(choice: Choice) -> Color32 {
 }
 
 // Geometrische Vektorzeichen in einem lokalen Koordinatensystem von -1 bis 1.
-fn emblem(k: &Ink, center: Pos2, radius: f32, series: &Series, strength: f32) {
+pub(super) fn emblem(k: &Ink, center: Pos2, radius: f32, series: &Series, strength: f32) {
     let radius = radius * k.k * strength;
     let at = |x: f32, y: f32| center + vec2(x, y) * radius;
     let face = |pts: &[(f32, f32)], color| {
@@ -143,7 +143,7 @@ fn emblem(k: &Ink, center: Pos2, radius: f32, series: &Series, strength: f32) {
     }
 }
 impl Browser {
-    fn photo(&self, k: &Ink, id: usize, r: Rect, alpha: f32) -> bool {
+    pub(super) fn photo(&self, k: &Ink, id: usize, r: Rect, alpha: f32) -> bool {
         let Some(cell) = self.thumbnails.get(id) else {
             return false;
         };
@@ -501,7 +501,7 @@ impl Browser {
     }
 }
 impl Route {
-    fn draw_map(&self, k: &Ink, r: Rect, phase: f32, accent: Color32) {
+    pub(super) fn draw_map(&self, k: &Ink, r: Rect, phase: f32, accent: Color32) {
         let mut cached = self.map.borrow_mut();
         if cached
             .as_ref()

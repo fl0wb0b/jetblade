@@ -58,6 +58,10 @@ pub(super) struct Hangar {
 }
 
 impl Hangar {
+    pub(super) fn portrait(&self, k: &Ink, id: usize, r: Rect) {
+        self.portraits.paint(k, CRAFTS[id].no, r, r.width() <= 128., 1.);
+    }
+
     pub(super) fn setup_portrait(&self, k: &Ink, no: u8, r: Rect) {
         self.portraits.paint(k, no, r, false, 1.);
     }

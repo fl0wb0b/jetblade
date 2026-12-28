@@ -20,6 +20,7 @@ mod hangar;
 mod hud;
 mod options;
 mod pause;
+mod staging;
 
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
 const LAPS: i32 = 3;
@@ -59,6 +60,7 @@ struct Cup {
     points: [u32; 30],
     tries: u32,
     counted: bool,
+    history: Vec<[u32; 30]>,
 }
 
 struct Cam {
@@ -155,6 +157,7 @@ pub struct App {
     stick_was: (i32, i32),
     ghost_rec: Vec<[f32; 4]>,
     ghost: Option<(usize, Vec<[f32; 4]>)>,
+    stage: staging::Stage,
     end_t: f32,
     new_best: bool,
     map: Vec<glam::Vec2>,
@@ -264,6 +267,7 @@ impl App {
             stick_was: (0, 0),
             ghost_rec: vec![],
             ghost: None,
+            stage: Default::default(),
             end_t: 0.0,
             new_best: false,
             map: vec![],
@@ -338,7 +342,7 @@ impl App {
                     _ => Mode::Single,
                 };
                 if self.mode == Mode::Cup {
-                    self.cup = Some(Cup { id: 0, race: 0, points: [0; 30], tries: 3, counted: false });
+                    self.cup = Some(Cup { id: 0, race: 0, points: [0; 30], tries: 3, history: vec![], counted: false });
                 }
                 self.demo = false;
                 self.auto = true;
@@ -365,6 +369,7 @@ impl App {
         let (tx, rx) = channel();
         let seed = self.random_seed;
         self.course.release();
+        self.stage = Default::default();
         self.track_id = id;
         self.load_error = false;
         self.race = None;
@@ -427,6 +432,8 @@ impl App {
                 s.energy = 48.0;
             }
         }
+        self.stage = staging::Stage::start(&r, self.save.presentation, !self.demo && self.jump.is_none());
+        self.stage.capture_confirm(&self.pads);
         if self.demo {
             r.rolling(11.0);
         }
@@ -467,6 +474,7 @@ impl App {
             self.hangar.enter(self.screen == Screen::Main);
         }
         if s.browser() {
+            self.stage = Default::default();
             // Auch ein verspätetes Ergebnis des Demo-Laders darf hier kein Race erzeugen.
             self.loading = None;
             self.race = None;
@@ -514,7 +522,7 @@ impl App {
         let mut n = ctx.input(|i| {
             self.options.begin_frame(i);
             let change = |key| {
-                if self.screen == Screen::Options
+                if matches!(self.screen, Screen::Options | Screen::Race | Screen::Results)
                     || self.paused
                     || self.screen.browser()
                         && matches!(key, Key::Enter | Key::Space | Key::Escape | Key::Backspace)
@@ -620,7 +628,7 @@ impl App {
                 use gilrs::{Axis, Button};
                 let all: Vec<_> = g.gamepads().collect();
                 let pick = if !duel { all.first() } else if all.len() >= 2 { all.get(h) } else if h == 1 { all.first() } else { None };
-                if let Some((_, p)) = pick {
+                if let Some((id, p)) = pick {
                     let x = p.value(Axis::LeftStickX);
                     if x.abs() > 0.12 {
                         o.steer = x.signum() * ((x.abs() - 0.12) / 0.88).powf(1.25);
@@ -632,7 +640,7 @@ impl App {
                         o.pitch = -y;
                     }
                     let rt = p.button_data(Button::RightTrigger2).map_or(0.0, |b| b.value());
-                    if p.is_pressed(Button::South) {
+                    if p.is_pressed(Button::South) && !self.stage.block_south.contains(id) {
                         o.gas = 1.0;
                     } else {
                         // Analoger Trigger: 10 % Totzone, danach feine Gasdosierung.
@@ -683,6 +691,7 @@ impl App {
     }
 
     fn run(&mut self, dt: f32) {
+        if self.stage.intro() || self.screen == Screen::Results { return; }
         let auto = self.demo || self.auto;
         let Some(mut r) = self.race.take() else { return };
         self.acc += simulation_delta(dt);
@@ -690,6 +699,7 @@ impl App {
             self.acc -= DT;
             let first = r.events.len();
             r.step(&self.pend, auto);
+            if !self.demo && !self.stage.closed { self.stage.telemetry.observe(&r); }
             for e in &r.events[first..] {
                 if let Event::Kick(i) = e {
                     self.motion[*i].kick();
@@ -728,22 +738,12 @@ impl App {
             }
             return;
         }
-        // Rennende
-        let n = if self.mode == Mode::Duel { 2 } else { 1 };
-        let done = (0..n).all(|h| {
-            let s = &r.ships[self.me(h)];
-            s.finish.is_some() || s.state == State::Out
-        });
-        let ko_end = self.mode == Mode::Knockout && (r.time > LIMIT as f32 || r.ships.iter().filter(|s| s.human.is_none()).all(|s| !s.active()));
-        if done || ko_end {
-            let first = self.end_t == 0.0;
+        // Die ursprüngliche Auslaufzeit bleibt Teil der Wertung. Auch nach
+        // einem Skip dürfen KI-Plätze erst an dieser Grenze verbucht werden.
+        if staging::complete(r) {
             self.end_t += dt;
-            if first {
-                self.close_race();
-            }
-            if self.end_t > 3.6 && self.screen == Screen::Race {
-                self.go(Screen::Results);
-            }
+            if !self.stage.closed { self.close_race(); }
+            if self.end_t > 3.6 { self.finalize(); }
         }
     }
 
@@ -752,9 +752,10 @@ impl App {
         self.start_load(Some(t));
     }
 
-    /// Bestzeiten und Cup-Punkte festhalten.
+    /// Persönliche Rekorde genau einmal am gemeinsamen Rennende festhalten.
     fn close_race(&mut self) {
         let Some(r) = &self.race else { return };
+        if std::mem::replace(&mut self.stage.closed, true) { return; }
         let s = &r.ships[self.me(0)];
         let (finish, craft, kos, place) = (s.finish, s.craft, s.kos, s.place);
         let lap = s.laps.iter().copied().fold(f32::MAX, f32::min);
@@ -787,6 +788,7 @@ impl App {
                 self.save.store();
             }
         }
+        self.stage.lap_record = lap_record;
         if self.save.hud.style != crate::save::HudStyle::Classic && let Some(t) = finish {
             if self.new_best && self.mode != Mode::Knockout {
                 self.notify(0, "Neue Bestzeit", time(t), MINT, 6);
@@ -978,20 +980,20 @@ impl App {
                 c.pos += c.fwd * 12.0 * dt;
                 continue;
             }
-            if orbit || r.time < 0.0 && !self.auto {
-                let q = if r.time < 0.0 { ((r.time + 4.0) / 3.4).clamp(0.0, 1.0) } else { 0.0 };
-                let q = q * q * (3.0 - 2.0 * q);
-                let a = if demo { 2.45 + (self.time * 0.13).sin() * 0.45 } else if r.time < 0.0 { 2.6 * (1.0 - q) } else { 2.5 + (self.time * 0.4).sin() * 0.5 };
-                let dist = if demo { 13.0 } else { 9.5 + 3.0 * (1.0 - q) };
+            if orbit {
+                let a = if demo { 2.45 + (self.time * 0.13).sin() * 0.45 }
+                    else if self.save.reduced_motion { 2.5 }
+                    else { 2.5 + (self.time * 0.4).sin() * 0.5 };
+                let dist = if demo { 13.0 } else { 12.5 };
                 let hgt = if demo { 3.6 } else { 3.2 };
                 let d = -p.fwd * a.cos() + p.right * a.sin();
-                let up = if demo || r.time < 0.0 { p.up } else { c.up.lerp(p.up, (6.0 * dt).min(1.0)).normalize() };
+                let up = if demo { p.up } else { c.up.lerp(p.up, (6.0 * dt).min(1.0)).normalize() };
                 let at = p.pos + d * dist + up * hgt;
-                let aim = if demo { p.pos - p.right * 1.0 + up * 0.6 } else { p.pos + up * 1.2 + p.fwd * 8.0 * q };
+                let aim = if demo { p.pos - p.right * 1.0 + up * 0.6 } else { p.pos + up * 1.2 };
                 c.pos = at;
                 c.fwd = (aim - at).normalize();
                 c.up = up;
-                c.fov = if demo { 58.0 } else if r.time < 0.0 { 62.0 + 6.0 * q }
+                c.fov = if demo { 58.0 }
                     else { effects::ease(c.fov, 62.0, 4.0, dt) };
                 c.fresh = true;
                 continue;
@@ -1055,6 +1057,10 @@ impl App {
             return;
         }
         let Some(r) = &self.race else { return };
+        if self.screen == Screen::Results {
+            if self.stage.awards() { self.award_scene(sc, px); }
+            return;
+        }
         let split = self.cams.len() == 2;
         let mut engines = [effects::EngineLight::default(); 30];
         for (i, s) in r.ships.iter().enumerate() {
@@ -1077,6 +1083,11 @@ impl App {
                 sc.ships.push(ShipDraw { craft: *c, model: model(fw.cross(n).normalize(), n, fw, p), hurt: -1.0, visible: true });
             }
         }
+        if let Some(view) = self.intro_view(r, [0, 0, w, h]) {
+            sc.flash = 0.;
+            sc.views.push(view);
+            return;
+        }
         for (v, c) in self.cams.iter().enumerate() {
             let rect = if split { if v == 0 { [0, h - h / 2 + 1, w, h / 2 - 1] } else { [0, 0, w, h / 2 - 1] } } else { [0, 0, w, h] };
             let i = if self.demo { r.order[2.min(r.order.len() - 1)] } else { self.me(v) };
@@ -1087,11 +1098,11 @@ impl App {
             let t = self.time;
             let rr = c.fwd.cross(c.up).normalize();
             let cam = c.pos + rr * (t * 71.0).sin() * sh + c.up * (t * 93.0).cos() * sh;
-            let pitch = if self.demo || s.finish.is_some() && !self.auto || !s.active() || r.time < 0.0 { 0.0 } else { [0.10, 0.14, 0.02][self.save.cam.min(2)] };
+            let pitch = if self.demo || s.finish.is_some() && !self.auto || !s.active() { 0.0 } else { [0.10, 0.14, 0.02][self.save.cam.min(2)] };
             let fwd = (c.fwd - c.up * (pitch - fx.pitch)).normalize();
             let up = (c.up + rr * fx.bank).normalize();
             let fov = c.fov;
-            let skip = (!self.demo && self.save.cam == 2 && s.active() && s.finish.is_none() && r.time > 0.0).then_some(i);
+            let skip = (!self.demo && self.save.cam == 2 && s.active() && s.finish.is_none()).then_some(i);
             let warn = if !self.demo && s.active() && s.energy < 25.0 && s.finish.is_none() { (1.0 - s.energy / 25.0) * if self.save.reduced_motion { 0.55 } else { 0.6 + 0.4 * (t * 9.0).sin() } } else { 0.0 };
             if sc.sparks.len() == v { sc.sparks.push(Vec::with_capacity(2048)); }
             let sp = &mut sc.sparks[v];
@@ -1241,20 +1252,10 @@ impl App {
     fn countdown(&self, k: &Ink, graphics: &Ink, full: Rect, h: usize) {
         let Some(r) = &self.race else { return };
         let z = k.k;
-        let reduced = !self.save.hud.animations;
+        let reduced = self.save.reduced_motion || !self.save.hud.animations;
         let mid = full.center() - vec2(0.0, full.height() * 0.17);
-        if r.time < 0.0 && r.time > -3.0 {
-            let n = (-r.time).ceil();
-            let q = if reduced { 0.0 } else { n + r.time };
-            k.slant(mid, Align2::CENTER_CENTER, &format!("{n:.0}"), W::Black, 190.0 - 40.0 * q, a(PAPER, 1.0 - q * 0.6));
-        } else if r.time >= 0.0 && r.time < 0.9 && !self.auto {
-            k.slant(mid, Align2::CENTER_CENTER, "Los!", W::Black, 190.0, a(GOLD, if reduced { 1.0 } else { 1.0 - r.time / 0.9 }));
-        } else if r.time <= -3.0 {
-            let available = (full.width() - 650.0 * z).max(full.width() * 0.33);
-            let size = 96.0 * (available / k.width(&r.track.name, W::Black, 96.0)).min(1.0);
-            k.slant(mid, Align2::CENTER_CENTER, &r.track.name, W::Black, size, PAPER);
-            k.text(mid + vec2(0.0, 62.0 * z), Align2::CENTER_CENTER, &r.track.place, W::Medium, 32.0, PAPER);
-        } else if self.save.hud.messages && let Some(n) = &self.notes[h] {
+        if self.signal(k, graphics, full, h, r) { return; }
+        if self.save.hud.messages && let Some(n) = &self.notes[h] {
             let q = if reduced { 1.0 } else { ((2.4 - n.t) * 2.5).clamp(0.0, 1.0) * (n.t * 8.0).min(1.0) };
             if self.save.hud.style != crate::save::HudStyle::Classic {
                 hud::message(k, graphics, full, n, q, self.save.hud.background_opacity as f32 / 100.0);
@@ -1428,126 +1429,6 @@ impl App {
             self.go(Screen::Main);
         }
     }
-
-    fn results(&mut self, ctx: &egui::Context, k: &Ink, full: Rect, n: Nav) {
-        let z = k.k;
-        k.p.rect_filled(full, 0.0, a(INK, 0.74));
-        let i = self.me(0);
-        let Some(r) = &self.race else { return };
-        let me = &r.ships[i];
-        let x = full.left() + 56.0 * z;
-        let out = me.finish.is_none() && self.mode != Mode::Knockout;
-        let (finish, craft) = (me.finish, me.craft);
-        let laps = me.laps.clone();
-        // Cup-Punkte einmalig verbuchen
-        if let Some(c) = &mut self.cup {
-            if !c.counted && !out {
-                for s in &r.ships {
-                    if s.state != State::Out || s.finish.is_some() {
-                        c.points[s.craft] += points(s.place);
-                    }
-                }
-                c.counted = true;
-            }
-        }
-        let title = match self.mode {
-            Mode::Knockout => format!("{} abgeräumt", me.kos),
-            Mode::Time if !out => time(finish.unwrap_or(0.0)),
-            _ if out => "Ausgeschieden".into(),
-            _ => format!("Platz {}", me.place),
-        };
-        k.slant(pos2(x, full.top() + 26.0 * z), Align2::LEFT_TOP, &title, W::Black, 84.0, if out { RED } else { GOLD });
-        let sub = format!("{}, {}{}", r.track.name, r.track.place, if self.new_best { ". Neue Bestleistung!" } else { "" });
-        k.text(pos2(x + 3.0 * z, full.top() + 124.0 * z), Align2::LEFT_TOP, &sub, W::Medium, 28.0, PAPER);
-        // Rangliste
-        let rx = full.left() + full.width() * 0.44;
-        if self.mode != Mode::Time {
-            let mut rows: Vec<(usize, usize, String, bool)> = r.order.iter().enumerate().map(|(p, &j)| {
-                let s = &r.ships[j];
-                let t = match (s.finish, s.state) {
-                    (Some(t), _) => time(t),
-                    (_, State::Racing) => "unterwegs".into(),
-                    _ => "raus".into(),
-                };
-                (p + 1, s.craft, t, s.human.is_some())
-            }).collect();
-            let final_cup = self.cup.is_some() && !out;
-            let mut head = "Rennen";
-            if let (Some(c), true) = (&self.cup, final_cup) {
-                head = "Cup-Stand";
-                let mut o: Vec<usize> = (0..30).collect();
-                o.sort_by_key(|&q| std::cmp::Reverse(c.points[q]));
-                rows = o.iter().enumerate().map(|(p, &q)| (p + 1, q, format!("{} Pkt.", c.points[q]), q == craft)).collect();
-            }
-            k.text(pos2(rx, full.top() + 60.0 * z), Align2::LEFT_CENTER, head, W::Bold, 30.0, GOLD);
-            let mine: Vec<_> = rows.iter().skip(12).filter(|q| q.3).cloned().collect();
-            for (j, q) in rows.iter().take(13 - mine.len()).cloned().chain(mine).enumerate() {
-                let y = full.top() + (104.0 + 44.0 * j as f32) * z;
-                let row = Rect::from_min_max(pos2(rx - 16.0 * z, y - 20.0 * z), pos2(full.right() - 50.0 * z, y + 20.0 * z));
-                if q.3 {
-                    k.skew(row, RED);
-                }
-                let fg = if q.3 { INK } else { PAPER };
-                k.text(pos2(rx + 34.0 * z, y), Align2::RIGHT_CENTER, &q.0.to_string(), W::Black, 30.0, fg);
-                k.text(pos2(rx + 52.0 * z, y), Align2::LEFT_CENTER, CRAFTS[q.1].name, W::Bold, 30.0, fg);
-                k.text(pos2(rx + 236.0 * z, y), Align2::LEFT_CENTER, CRAFTS[q.1].pilot, W::Medium, 25.0, if q.3 { INK } else { DIM });
-                k.text(pos2(full.right() - 70.0 * z, y), Align2::RIGHT_CENTER, &q.2, W::Bold, 28.0, fg);
-            }
-        }
-        for (j, l) in laps.iter().take(3).enumerate() {
-            k.text(pos2(x + 3.0 * z, full.top() + (190.0 + 34.0 * j as f32) * z), Align2::LEFT_CENTER, &format!("Runde {}   {}", j + 1, time(*l)), W::Medium, 28.0, PAPER);
-        }
-        // Weiter
-        let last = self.cup.as_ref().is_some_and(|c| c.race + 1 == course::order(c.id).len());
-        let tries = self.cup.as_ref().map_or(0, |c| c.tries);
-        let items: Vec<String> = match (&self.cup, out) {
-            (Some(_), true) if tries > 0 => vec![format!("Neuer Versuch, noch {tries}"), "Cup abbrechen".into()],
-            (Some(_), true) => vec!["Cup vorbei, zum Menü".into()],
-            (Some(_), false) if last => vec!["Cup abschließen".into()],
-            (Some(_), false) => vec!["Nächste Strecke".into(), "Cup abbrechen".into()],
-            _ => vec!["Nochmal".into(), "Andere Strecke".into(), "Zum Menü".into()],
-        };
-        let mut n2 = n;
-        n2.ok &= self.end_t > 3.8;
-        let at = pos2(x - 14.0 * z, full.top() + 340.0 * z);
-        if last && !out {
-            if let Some(c) = &self.cup {
-                let mut o: Vec<usize> = (0..30).collect();
-                o.sort_by_key(|&q| std::cmp::Reverse(c.points[q]));
-                let p = o.iter().position(|&q| q == craft).unwrap_or(29) + 1;
-                k.slant(pos2(x, full.top() + 306.0 * z), Align2::LEFT_CENTER, &if p == 1 { "Cupsieg!".to_string() } else { format!("Cup-Platz {p}") }, W::Black, 46.0, GOLD);
-                let key = format!("{}-{}", c.id, self.save.level);
-                let e = self.save.cups.entry(key).or_insert(99);
-                if p < *e && !self.auto {
-                    *e = p;
-                    self.save.store();
-                }
-            }
-        }
-        if let Some(h) = self.list(ctx, k, at, 400.0, &items, n2, 38.0) {
-            match (self.cup.is_some(), out, h) {
-                (true, true, 0) if tries > 0 => {
-                    let c = self.cup.as_mut().unwrap();
-                    c.tries -= 1;
-                    let id = course::order(c.id)[c.race];
-                    self.launch(Some(id));
-                }
-                (true, false, 0) if !last => {
-                    let c = self.cup.as_mut().unwrap();
-                    c.race += 1;
-                    c.counted = false;
-                    let id = course::order(c.id)[c.race];
-                    self.launch(Some(id));
-                }
-                (false, _, 0) => self.launch(self.track_id),
-                (false, _, 1) => {
-                    self.demo = true;
-                    self.go(Screen::Course);
-                }
-                _ => self.to_menu(),
-            }
-        }
-    }
 }
 
 fn model(r: Vec3, u: Vec3, f: Vec3, p: Vec3) -> Mat4 {
@@ -1598,7 +1479,7 @@ impl eframe::App for App {
             self.time += dt;
         }
         let full = ctx.content_rect();
-        let nav = self.nav(&ctx);
+        let mut nav = self.nav(&ctx);
 
         // Strecke fertig aufgebaut?
         if let Some(rx) = &self.loading {
@@ -1635,25 +1516,41 @@ impl eframe::App for App {
         }
         let racing = self.screen == Screen::Race && self.race.is_some();
         let mut just_paused = false;
-        if racing && !self.demo {
-            if nav.start && !self.paused && self.end_t == 0.0 || !ctx.input(|i| i.focused) && self.shot.is_none() && !self.paused && self.end_t == 0.0 {
+        let intro = self.stage.intro();
+        let focused = ctx.input(|i| i.focused) || self.shot.is_some() && self.auto;
+        let click = ctx.input(|i| i.pointer.primary_pressed());
+        if racing && !self.demo && !self.stage.block_south.is_empty() {
+            self.stage.block_south.retain(|id| self.pads.as_ref().is_some_and(|g|
+                g.gamepads().any(|(i,p)| i == *id && p.is_pressed(gilrs::Button::South))));
+        }
+        if racing && !self.demo && !self.paused {
+            // Im Vorspann ist Pad-Start wie Süd eine Bestätigung, Escape bleibt Pause.
+            if (!focused || nav.start && !(intro && nav.ok)) && !self.stage.closed {
                 self.paused = true;
                 self.reset_input();
                 just_paused = true;
                 self.sel = 0;
-            } else if !self.paused {
-                self.drive_input(&ctx);
-                if ctx.input(|i| i.key_pressed(Key::C)) {
+            } else if intro {
+                if nav.ok { self.stage.capture_confirm(&self.pads); }
+                self.stage.advance(sim_dt, nav.ok || click, nav.tab);
+                if nav.ok || click || nav.tab { self.audio.play(Sfx::Click, 0.7, 0.); }
+                nav = Nav::default();
+            } else {
+                if self.stage.closed && focused && (nav.ok || click) {
+                    self.stage.skip_finish = true;
+                    nav = Nav::default();
+                } else {
+                    self.drive_input(&ctx);
+                }
+                if ctx.input(|i| options::pressed(i, Key::C)) {
                     self.save.cam = (self.save.cam + 1) % 3;
-                    if self.shot.is_none() {
-                        self.save.store();
-                    }
+                    if self.shot.is_none() { self.save.store(); }
                     self.cams.iter_mut().for_each(|c| c.fresh = true);
                 }
             }
         }
-        let presenting = self.screen.hangar() || self.screen.browser();
-        let still = self.paused || presenting;
+        let presenting = self.screen.hangar() || self.screen.browser() || self.screen == Screen::Results;
+        let still = self.paused || presenting || intro;
         if !still {
             effects::advance(&mut self.parts, sim_dt);
             self.run(sim_dt);
@@ -1679,7 +1576,7 @@ impl eframe::App for App {
         // Wetterleuchten
         self.flash = (self.flash - dt * 5.0).max(0.0);
         let storm = self.race.as_ref().is_some_and(|r| r.track.env == Env::Storm);
-        if storm && !presenting && !self.paused && self.rng.next() < dt * 0.35 {
+        if storm && !still && self.rng.next() < dt * 0.35 {
             self.flash = self.rng.range(0.5, 1.4);
         }
 
@@ -1693,7 +1590,7 @@ impl eframe::App for App {
             eng = Engine {
                 speed: s.vs / 290.0,
                 gas: s.gas,
-                on: s.active() && !self.paused && self.screen == Screen::Race,
+                on: s.active() && !still && self.screen == Screen::Race,
                 boost: s.boost_t > 0.0 || s.pad_t > 0.0,
                 charge: s.charge,
                 slide: ((s.slip.abs() - 8.0) / 40.0).clamp(0.0, 1.0),
@@ -1701,14 +1598,14 @@ impl eframe::App for App {
             };
             // Gegner, die nah vorbeiziehen, rauschen hörbar vorbei
             let me = self.me(0);
-            for (j, o) in r.ships.iter().enumerate().filter(|(j, o)| *j != me && o.active()) {
+            for (j, o) in r.ships.iter().enumerate().filter(|(j, o)| !still && *j != me && o.active()) {
                 let d = r.track.delta(s.s, o.s);
                 let was = std::mem::replace(&mut self.gaps[j], d);
                 if eng.on && was * d < 0.0 && was.abs() < 30.0 && (o.x - s.x).abs() < 14.0 && (o.vs - vs).abs() > 5.0 {
                     self.audio.play(Sfx::Pass, ((o.vs - vs).abs() / 45.0).clamp(0.25, 1.0), ((o.x - s.x) / 8.0).clamp(-1.0, 1.0));
                 }
             }
-            if s.active() && s.energy < 22.0 && s.finish.is_none() && !self.paused && (self.time * 2.2).fract() < dt * 2.2 {
+            if s.active() && s.energy < 22.0 && s.finish.is_none() && !still && (self.time * 2.2).fract() < dt * 2.2 {
                 self.audio.play(Sfx::Warn, 1.0, 0.0);
             }
         }
@@ -1775,9 +1672,15 @@ impl eframe::App for App {
             }
             Screen::Help => self.menu_help(&k, full, nav),
             Screen::Records => self.menu_records(&k, full, nav),
-            Screen::Results => self.results(&ctx, &k, full, nav),
+            Screen::Results => self.results(&ctx, &k, full, nav, sim_dt),
             Screen::Race if self.race.is_some() => {
-                self.race_hud(&k, full);
+                if self.stage.intro() {
+                    self.broadcast(&k, full);
+                } else if self.provisional() {
+                    self.board(&k, full, true);
+                } else {
+                    self.race_hud(&k, full);
+                }
                 if self.paused {
                     self.pause(&ctx, &k, full, (!just_paused).then_some(nav));
                 }
