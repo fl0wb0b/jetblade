@@ -20,9 +20,7 @@ pub(super) struct Sheet {
 }
 
 fn drive(c: &Craft, tune: f32) -> [f32; 2] {
-    // Entspricht sim.rs, Abschnitt Antrieb, vor Boost, Pads, Windschatten und Drift.
-    let top = 252.0 + 26.0 * tune - 0.004 * (c.weight as f32 - 1300.0) * 0.5;
-    let acc = 0.62 - 0.26 * tune - 0.00006 * (c.weight as f32 - 1300.0);
+    let [top, acc] = c.drive(tune);
     [top * 3.6, acc]
 }
 

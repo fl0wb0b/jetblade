@@ -159,8 +159,8 @@ fn all_tunes_match_unmodified_drive_and_only_change_two_rows() {
             assert_eq!(s, sheet(c, t));
             assert!(s.bars.iter().all(|v| (0.0..=1.0).contains(v)));
             let mass = c.weight as f64 - 1300.;
-            let top = (252. + 26. * t as f64 - mass * 0.002) * 3.6;
-            let acc = 0.62 - 0.26 * t as f64 - 0.00006 * mass;
+            let top = (255. + 20. * t as f64 - mass * 0.002) * 3.6;
+            let acc = 0.69 - 0.40 * t as f64 - 0.00006 * mass;
             assert!((s.values[0] as f64 - top).abs() < 0.0003);
             assert!((s.values[1] as f64 - acc).abs() < 0.000001);
             assert_eq!(s.bars[2..], [c.boost, c.grip, c.armor]);

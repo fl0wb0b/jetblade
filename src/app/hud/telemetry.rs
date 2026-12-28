@@ -34,7 +34,7 @@ pub(super) fn boost(s: &Ship) -> Boost {
 // und Drift. Nur der Balken sättigt, die Zahl bleibt Ship::kmh().
 pub(super) fn speed_fraction(s: &Ship) -> f32 {
     let c = &CRAFTS[s.craft];
-    let base = 252.0 + 26.0 * s.tune - 0.002 * (c.weight as f32 - 1300.0);
+    let [base, _] = c.drive(s.tune);
     (s.speed() / (base + 58.0 + 32.0 * c.boost)).clamp(0.0, 1.0)
 }
 

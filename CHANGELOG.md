@@ -1,3 +1,7 @@
+# Jetblade · Unveröffentlicht
+
+- Der Tuning-Regler ist wieder eine echte Wahl. Beschleunigung bringt nach Start, Kurven und Treffern spürbar mehr, Höchsttempo etwas weniger. Die Mittelstellung fährt sich wie bisher. [#14](https://github.com/fl0wb0b/jetblade/issues/14)
+
 # Jetblade · Racing Experience Update
 
 **v0.2.0 · 28. Dezember 2026**

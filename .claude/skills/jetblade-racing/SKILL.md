@@ -21,7 +21,7 @@ Werte im Fahrmodell sind billig zu ändern und schwer zu beurteilen. Deshalb: Zi
 
 | Wirkung | Stelle in `src/sim.rs` | Wer spürt es |
 |---|---|---|
-| Höchsttempo, Beschleunigung, Tuning, Gewicht | `drive`, Abschnitt „Antrieb“ (`top`, `acc`) | alle |
+| Höchsttempo, Beschleunigung, Tuning, Gewicht | `Craft::drive` in `src/craft.rs` | alle |
 | Lenkträgheit nach Gewicht | `resp` | nur Menschen, KI hat fest 14 |
 | Kurvenradius nach Tempo | `turn_rate` | alle, die KI plant auch damit |
 | Haftung, Drift, Driftschub | `grip`, `drift`, `kick_t` | alle |
@@ -54,6 +54,7 @@ GLEITER=2,8,20,9,21 STUFEN=0,1,2 WDH=3 cargo test --release --locked balance_mes
 | Gleiter in `full_field_finishes_every_track` vergleichen | Dort steigt `skill` mit der Gleiternummer und der Startplatz auch. Der Test prüft nur, ob das Feld ankommt. |
 | Reine KI-Rennen (`human: None`) | Lenkträgheit und voller Bandenschaden fehlen, schwere und gepanzerte Gleiter wirken falsch. `human: Some(0)` mit `auto = true` nehmen. |
 | Nur Solozeit | Panzerung und Gewicht zahlen sich erst im Feld aus. |
+| Tuning nur mit fehlerfreiem Autopiloten vergleichen | Er verliert kaum Tempo, Beschleunigung wirkt wertlos. `tuning_is_a_real_choice` misst auch mit Tempoverlusten. |
 | Kleine Unterschiede im FELD | Nur glauben, wenn sie deutlich größer sind als die beiden Standardfehler (`±`) zusammen. Sonst `WDH` erhöhen. |
 | Platz ohne Ankunft lesen | Ein Ausfall zählt als hinterer Platz. Platz und „im Ziel“ immer zusammen nennen. |
 
@@ -61,7 +62,7 @@ Der Autopilot bremst kaum und driftet selten. Zahlen belegen Tempo und Fairness,
 
 ## Abhängige Stellen
 
-- **Antriebsformel** steht viermal: `sim.rs` (`drive`), `src/app/hangar/performance.rs` (Datenblatt), `src/app/hud/telemetry.rs` (`speed_fraction`), `src/app/hangar/tests.rs` (`all_tunes_match_…`, dazu die Extremwerte in `grades_and_extremes`). Immer alle vier gleich ändern, sonst zeigt der Hangar falsche Werte. Nur den Sollwert im Test anzupassen reicht nicht.
+- **Antriebsformel** steht nur in `Craft::drive`, Rennen, Datenblatt und HUD lesen sie dort. Die Sollwerte in `src/app/hangar/tests.rs` (`all_tunes_match_…`, `grades_and_extremes`) sind absichtlich getrennt und müssen mitgeändert werden.
 - **Rekorde und Geister** liegen je Streckenname im Spielstand. Ändert sich Tempo oder Strecke, sind alte Bestzeiten nicht mehr vergleichbar. Nichts löschen, sondern im Bericht als Entscheidung für Fl0wb0b und HWK nennen.
 - **Strecke geändert:** Vorschaubild `assets/courses/NN.jpg` passt nicht mehr. Texte in `src/app/course/data.rs` prüfen.
 - **`CHANGELOG.md`** ergänzen.
