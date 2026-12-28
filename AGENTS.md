@@ -1,0 +1,75 @@
+# Jetblade · Regeln für Agents
+
+Futuristisches Rennspiel in Rust (Edition 2024) mit eigenem OpenGL-3.3-Renderer über eframe/egui. Gilt für alle Agents, egal ob Claude Code, Codex oder andere. Planung und Prioritäten stehen in [ROADMAP.md](ROADMAP.md), Versionsregeln in [docs/VERSIONIERUNG.md](docs/VERSIONIERUNG.md).
+
+## Arbeitsweise
+
+- Erst den betroffenen Code und alle Aufrufer lesen, dann ändern. Fehler an der Ursache beheben, nicht am Symptom.
+- **Ponytail:** Die kleinste vollständige Lösung gewinnt. Vorhandene Helfer nutzen, dann Standardbibliothek, dann vorhandene Abhängigkeiten. Keine Abstraktionen auf Vorrat und keine neue Abhängigkeit für ein paar Zeilen. Nie gekürzt werden Spielstandschutz, Fehlerbehandlung und Barrierefreiheit wie die Bewegungsreduktion.
+- **Superpowers:** Neue Funktionen vor dem Bauen kurz abstimmen, Fehler systematisch eingrenzen, neue Logik testgetrieben schreiben. „Fertig“ erst sagen, wenn die Prüfung wirklich gelaufen ist.
+- Widersprechen sich die beiden: Superpowers bestimmt den Ablauf, Ponytail den Umfang des Codes. Kleine Korrekturen brauchen keinen Plan. Diese Datei geht vor.
+- Keine unbeteiligten Dateien anfassen. Oberfläche, Kommentare und Doku sind deutsch, Bezeichner im Code englisch.
+
+## Aufbau
+
+| Pfad | Aufgabe |
+|---|---|
+| `src/sim.rs` | Physik, Rennlogik, KI. Fester Takt `DT` = 1/120 s |
+| `src/track.rs`, `src/world.rs`, `src/craft.rs` | Strecken, sichtbare Welt, 30 Gleiter |
+| `src/render.rs`, `src/shaders/` | OpenGL-Renderer und GLSL |
+| `src/app.rs`, `src/app/` | Spielablauf, Menüs, Hangar, HUD, Effekte, Präsentation |
+| `src/save.rs`, `src/save/` | Spielstand, Einstellungen, Rekorde |
+| `src/audio.rs` | Tonmischung. Die Aufnahmen entstehen im getrennten Werkzeug `studio/` |
+| `pilots.rs`, `build.rs` | Pilotenbilder und Versionszusatz beim Bauen |
+| `paket/`, `.github/workflows/bauen.yml` | Pakete für Windows, Mac und Linux |
+
+## Bauen und prüfen
+
+```bash
+cargo test --release --locked
+cargo run --release --locked
+```
+
+Linux braucht `pkg-config`, `libasound2-dev` und `libudev-dev`.
+
+Sichtbare Änderungen mit einem Prüfbild belegen. Ansichten stehen in `debug_view` in `src/app.rs`, zum Beispiel `titel`, `hauptmenue:1`, `gleiter:5`, `strecken`, `rennen:3:12:8`, `duell:0:20`, `optionen`:
+
+```bash
+cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3:12:8
+```
+
+- Kein `cargo fmt` über das Projekt. Der Code ist bewusst nicht rustfmt-formatiert, das ergäbe Hunderte fremder Änderungen. Den Stil der Umgebung übernehmen.
+- `cargo clippy` ist auf dem jetzigen Stand nicht sauber. Keine neuen Meldungen hinzufügen.
+- Prüfbilder laufen ohne Ton und Gamepads. Fahrgefühl, Ton, Controller und Bildrate kann nur ein Mensch am echten Gerät abnehmen. Offen lassen und so benennen.
+
+## Feste Regeln im Code
+
+- **Simulation** bleibt unabhängig von der Bildrate. Spiellogik gehört in `sim.rs` und rechnet mit `DT`. HUD, Effekte und Präsentation lesen nur und verändern weder Gleiter noch Zeit oder Wertung.
+- **Zufall** in Strecken und Simulation nur über den vorhandenen `Rng` mit Startwert, damit Läufe wiederholbar sind.
+- **Spielstände** alter Versionen müssen ladbar bleiben. Neue Felder brauchen einen Vorgabewert (`#[serde(default)]`) und einen Test. Rekorde, Geister und Cups nie stillschweigend verwerfen.
+- **Demo und Titel** schreiben niemals in Spielstand, Rekorde oder Cup.
+- **Eingaben** immer für Tastatur, Maus und Gamepad sowie für beide Spieler im Duell mitdenken.
+- **Darstellung** muss in allen vier Looks, drei Grafikstufen, im geteilten Bild und mit Bewegungsreduktion funktionieren.
+- **Plattformen** sind Windows, macOS und Linux. Nichts einbauen, das nur auf einer läuft.
+
+## Game Design
+
+- Erst Stabilität und Spielgefühl, dann Präsentation, dann Umfang.
+- Vor jeder Änderung am Fahrverhalten festhalten, was der Spieler spüren soll, welcher Wert sich ändert und woran man Erfolg erkennt. Einen Regler nach dem anderen ändern.
+- Risiko und Belohnung erhalten: Boost kostet Energie, Drift und Luftbremse lohnen sich in Kurven, Tuning tauscht Beschleunigung gegen Tempo.
+- Balance über Zahlen belegen: alle 12 Strecken, mehrere Startwerte, alle drei KI-Stufen. Kein Gleiter darf überall der beste sein. `full_field_finishes_every_track` und `skills_pay_off` müssen bestehen.
+- Bei Tempo muss lesbar bleiben, wo die Strecke hinführt. Effekte dürfen Kurven, Gegner und HUD nicht verdecken.
+- Jede wichtige Aktion braucht sofort Rückmeldung in Bild und Ton.
+- Größere Richtungswechsel entscheiden Fl0wb0b und HWK gemeinsam.
+
+## Git, Release und Rechte
+
+- Nie direkt auf `main` arbeiten. Branches heißen `feature/…`, `fix/…`, `docs/…` oder `release/…`. Kleine Commits, Pull Request mit Testnachweis, kein Force-Push auf gemeinsame Branches.
+- Merge, Tag und Release nur auf ausdrückliche Ansage. Tests nie abschalten, um grün zu werden.
+- Spielrelevante Änderungen in `CHANGELOG.md` eintragen. Neue Abhängigkeiten in `docs/release/DRITTANBIETER*.txt` nachführen.
+- Neue Bilder, Schriften und Töne nur mit geklärter Herkunft und Lizenz. Ton in `assets/sound/HERKUNFT.txt` vermerken.
+- Keine Zugangsdaten, privaten Spielstände oder persönlichen Daten einchecken. Das Repo ist öffentlich.
+
+## Plugins
+
+`.claude/settings.json` bietet Claude Code beim Öffnen des Projekts [Superpowers](https://github.com/obra/superpowers) v7.1.0 und [Ponytail](https://github.com/DietrichGebert/ponytail) v5.4.0 an, beide MIT. Ponytail braucht Node.js. Andere Agents installieren sie nach der jeweiligen Anleitung oder folgen den Regeln oben.
