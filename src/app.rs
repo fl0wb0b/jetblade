@@ -16,10 +16,13 @@ use std::sync::{Arc, Mutex};
 
 mod course;
 mod effects;
+mod grid;
 mod hangar;
 mod hud;
 mod options;
+mod pads;
 mod pause;
+mod spectator;
 mod staging;
 
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
@@ -61,6 +64,7 @@ struct Cup {
     tries: u32,
     counted: bool,
     history: Vec<[u32; 30]>,
+    grid: grid::Grid,
 }
 
 struct Cam {
@@ -70,6 +74,7 @@ struct Cam {
     fov: f32,
     shake: f32,
     fresh: bool,
+    watching: bool,
 }
 
 struct Note {
@@ -342,7 +347,7 @@ impl App {
                     _ => Mode::Single,
                 };
                 if self.mode == Mode::Cup {
-                    self.cup = Some(Cup { id: 0, race: 0, points: [0; 30], tries: 3, history: vec![], counted: false });
+                    self.cup = Some(Cup::new(0));
                 }
                 self.demo = false;
                 self.auto = true;
@@ -404,28 +409,7 @@ impl App {
         self.ghost_rec.clear();
         self.ghost = None;
         let humans = if self.demo { 0 } else if self.mode == Mode::Duel { 2 } else { 1 };
-        let mine: Vec<usize> = (0..humans).map(|h| self.save.craft[h]).collect();
-        let mut others: Vec<usize> = (0..30).filter(|c| !mine.contains(c)).collect();
-        for i in (1..others.len()).rev() {
-            others.swap(i, (self.rng.next() * (i + 1) as f32) as usize);
-        }
-        let mut grid: Vec<Entry> = vec![];
-        if self.mode != Mode::Time || self.demo {
-            // Stärken: im Cup führen die Punktbesten das Feld an
-            if let (Some(c), Mode::Cup) = (&self.cup, self.mode) {
-                others.sort_by_key(|&o| std::cmp::Reverse(c.points[o]));
-            }
-            let n = others.len();
-            for (i, c) in others.into_iter().enumerate() {
-                let skill = 1.0 - i as f32 / n as f32 * 0.9 + self.rng.range(-0.08, 0.08);
-                grid.push(Entry { craft: c, human: None, tune: self.rng.range(0.2, 0.9), skill: skill.clamp(0.0, 1.0) });
-            }
-        }
-        // Zwei Spieler dürfen denselben Gleiter wählen. In diesem Fall
-        // muss ein KI-Gleiter weichen, niemals ein menschlicher Spieler.
-        append_players(&mut grid, mine.iter().enumerate().map(|(h, c)|
-            Entry { craft: *c, human: Some(h), tune: self.save.tune[h], skill: 0.6 }
-        ).collect());
+        let grid = grid::build(&mut self.rng, self.mode, self.demo, &self.save, humans, self.cup.as_mut());
         let mut r = Race::new(tr, if self.demo { Mode::Knockout } else { self.mode }, LAPS, if self.demo { 2 } else { self.save.level }, &grid, (self.rng.next() * 1e6) as u32);
         if self.mode == Mode::Knockout && !self.demo {
             for s in r.ships.iter_mut().filter(|s| s.human.is_none()) {
@@ -434,6 +418,7 @@ impl App {
         }
         self.stage = staging::Stage::start(&r, self.save.presentation, !self.demo && self.jump.is_none());
         self.stage.capture_confirm(&self.pads);
+        self.assign_pads();
         if self.demo {
             r.rolling(11.0);
         }
@@ -454,7 +439,7 @@ impl App {
         let record = self.record_key().and_then(|key| self.save.records.get(&key));
         self.dashboard = hud::Dashboard::new(self.ghost.as_ref().map(|(_, g)| g.as_slice()), record);
         let views = humans.max(1);
-        self.cams = (0..views).map(|_| Cam { pos: Vec3::ZERO, fwd: Vec3::Z, up: Vec3::Y, fov: 70.0, shake: 0.0, fresh: true }).collect();
+        self.cams = (0..views).map(|_| Cam::new()).collect();
         self.demo_cut = 0.0;
         self.motion.clear();
         self.motion.extend(r.ships.iter().map(effects::Motion::new));
@@ -580,7 +565,15 @@ impl App {
         self.held = Default::default();
     }
 
+    fn assign_pads(&mut self) {
+        if self.mode == Mode::Duel && let Some(g) = &self.pads {
+            let ids: Vec<_> = g.gamepads().map(|(id, _)| id).collect();
+            pads::assign(&mut self.stage.pad_ids, ids.into_iter());
+        }
+    }
+
     fn drive_input(&mut self, ctx: &egui::Context) {
+        self.assign_pads();
         let duel = self.mode == Mode::Duel;
         let now = self.time;
         for h in 0..if duel { 2 } else { 1 } {
@@ -626,8 +619,11 @@ impl App {
             let mut actions = [false; 2];
             if let Some(g) = &self.pads {
                 use gilrs::{Axis, Button};
-                let all: Vec<_> = g.gamepads().collect();
-                let pick = if !duel { all.first() } else if all.len() >= 2 { all.get(h) } else if h == 1 { all.first() } else { None };
+                let pick = if duel {
+                    self.stage.pad_ids[h].and_then(|id| g.connected_gamepad(id).map(|p| (id, p)))
+                } else {
+                    g.gamepads().next()
+                };
                 if let Some((id, p)) = pick {
                     let x = p.value(Axis::LeftStickX);
                     if x.abs() > 0.12 {
@@ -640,7 +636,7 @@ impl App {
                         o.pitch = -y;
                     }
                     let rt = p.button_data(Button::RightTrigger2).map_or(0.0, |b| b.value());
-                    if p.is_pressed(Button::South) && !self.stage.block_south.contains(id) {
+                    if p.is_pressed(Button::South) && !self.stage.block_south.contains(&id) {
                         o.gas = 1.0;
                     } else {
                         // Analoger Trigger: 10 % Totzone, danach feine Gasdosierung.
@@ -743,7 +739,7 @@ impl App {
         if staging::complete(r) {
             self.end_t += dt;
             if !self.stage.closed { self.close_race(); }
-            if self.end_t > 3.6 { self.finalize(); }
+            self.finalize();
         }
     }
 
@@ -966,6 +962,9 @@ impl App {
             self.demo_cut -= dt;
         }
         for h in 0..self.cams.len() {
+            if !demo && self.cams[h].spectate(r, h, self.save.reduced_motion, dt) {
+                continue;
+            }
             let i = if demo { r.order[2.min(r.order.len() - 1)] } else { r.ships.iter().position(|s| s.human == Some(h)).unwrap_or(0) };
             let s = &r.ships[i];
             let p = &self.frame_poses[i];
@@ -1090,20 +1089,27 @@ impl App {
         }
         for (v, c) in self.cams.iter().enumerate() {
             let rect = if split { if v == 0 { [0, h - h / 2 + 1, w, h / 2 - 1] } else { [0, 0, w, h / 2 - 1] } } else { [0, 0, w, h] };
-            let i = if self.demo { r.order[2.min(r.order.len() - 1)] } else { self.me(v) };
-            let s = &r.ships[i];
-            let racing = !self.demo && s.active() && (s.finish.is_none() || self.auto) && r.time >= 0.0;
-            let fx = self.motion[i].camera(&self.save, racing);
-            let sh = if self.save.reduced_motion { 0.0 } else { c.shake * c.shake * 0.115 };
-            let t = self.time;
-            let rr = c.fwd.cross(c.up).normalize();
-            let cam = c.pos + rr * (t * 71.0).sin() * sh + c.up * (t * 93.0).cos() * sh;
-            let pitch = if self.demo || s.finish.is_some() && !self.auto || !s.active() { 0.0 } else { [0.10, 0.14, 0.02][self.save.cam.min(2)] };
-            let fwd = (c.fwd - c.up * (pitch - fx.pitch)).normalize();
-            let up = (c.up + rr * fx.bank).normalize();
+            let (cam, fwd, up, flow, warn, focus, skip) = if c.watching {
+                (c.pos, c.fwd, c.up, Vec3::ZERO, 0., c.pos + c.fwd * 36., None)
+            } else {
+                let i = if self.demo { r.order[2.min(r.order.len() - 1)] } else { self.me(v) };
+                let s = &r.ships[i];
+                let racing = !self.demo && s.active() && (s.finish.is_none() || self.auto) && r.time >= 0.0;
+                let fx = self.motion[i].camera(&self.save, racing);
+                let sh = if self.save.reduced_motion { 0.0 } else { c.shake * c.shake * 0.115 };
+                let t = self.time;
+                let rr = c.fwd.cross(c.up).normalize();
+                let cam = c.pos + rr * (t * 71.0).sin() * sh + c.up * (t * 93.0).cos() * sh;
+                let pitch = if self.demo || s.finish.is_some() && !self.auto || !s.active() { 0.0 } else { [0.10, 0.14, 0.02][self.save.cam.min(2)] };
+                let fwd = (c.fwd - c.up * (pitch - fx.pitch)).normalize();
+                let up = (c.up + rr * fx.bank).normalize();
+                let skip = (!self.demo && self.save.cam == 2 && s.active() && s.finish.is_none()).then_some(i);
+                let warn = if !self.demo && s.active() && s.energy < 25.0 && s.finish.is_none() { (1.0 - s.energy / 25.0) * if self.save.reduced_motion { 0.55 } else { 0.6 + 0.4 * (t * 9.0).sin() } } else { 0.0 };
+                let focus = s.vs.max(0.0) * 0.12 + 30.0;
+                let focus = r.track.at(s.s + focus).pos.lerp(c.pos, 0.35);
+                (cam, fwd, up, fx.flow, warn, focus, skip)
+            };
             let fov = c.fov;
-            let skip = (!self.demo && self.save.cam == 2 && s.active() && s.finish.is_none()).then_some(i);
-            let warn = if !self.demo && s.active() && s.energy < 25.0 && s.finish.is_none() { (1.0 - s.energy / 25.0) * if self.save.reduced_motion { 0.55 } else { 0.6 + 0.4 * (t * 9.0).sin() } } else { 0.0 };
             if sc.sparks.len() == v { sc.sparks.push(Vec::with_capacity(2048)); }
             let sp = &mut sc.sparks[v];
             let view = effects::ViewFx::new(&self.save, cam, fwd);
@@ -1115,9 +1121,7 @@ impl App {
             for particle in &self.parts {
                 view.particle(sp, particle, self.save.effects.collisions);
             }
-            let focus = s.vs.max(0.0) * 0.12 + 30.0;
-            let focus = r.track.at(s.s + focus).pos.lerp(c.pos, 0.35);
-            sc.views.push(View { cam, fwd, up, fov: if split { fov * 0.74 } else { fov }, rect, flow: fx.flow, warn, focus, skip });
+            sc.views.push(View { cam, fwd, up, fov: if split { fov * 0.74 } else { fov }, rect, flow, warn, focus, skip });
         }
     }
 
@@ -1545,7 +1549,7 @@ impl eframe::App for App {
                 if ctx.input(|i| options::pressed(i, Key::C)) {
                     self.save.cam = (self.save.cam + 1) % 3;
                     if self.shot.is_none() { self.save.store(); }
-                    self.cams.iter_mut().for_each(|c| c.fresh = true);
+                    self.cams.iter_mut().filter(|c| !c.watching).for_each(|c| c.fresh = true);
                 }
             }
         }

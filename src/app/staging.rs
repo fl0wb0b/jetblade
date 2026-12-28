@@ -38,6 +38,7 @@ pub(super) struct Stage {
     pub(super) lap_record: bool,
     pub(super) closed: bool,
     pub(super) skip_finish: bool,
+    pub(super) pad_ids: [Option<gilrs::GamepadId>; 2],
     pub(super) block_south: Vec<gilrs::GamepadId>,
     page: Page,
     offset: usize,
@@ -172,10 +173,13 @@ impl Cup {
     // Derselbe Schnitt wie bisher beim ersten Aufruf des Ergebnisbildes.
     fn award(&mut self, r: &Race) -> bool {
         if self.counted
+            || r.mode != Mode::Cup
+            || !complete(r)
             || !r
                 .ships
                 .iter()
                 .any(|s| s.human == Some(0) && s.finish.is_some())
+            || !self.grid.finish(r)
         {
             return false;
         }
@@ -201,6 +205,7 @@ impl Cup {
             if !self.counted || self.last() {
                 return None;
             }
+            self.grid.advance();
             self.race += 1;
             self.counted = false;
         }
@@ -256,7 +261,7 @@ fn outcome(m: Mode, s: &Ship, record: bool) -> (&'static str, Color32) {
 }
 impl App {
     pub(super) fn finalize(&mut self) {
-        if self.screen != Screen::Race {
+        if self.screen != Screen::Race || !self.stage.closed || self.end_t <= 3.6 {
             return;
         }
         if let (Some(c), Some(r)) = (&mut self.cup, &self.race)

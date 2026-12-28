@@ -301,7 +301,7 @@ fn mouse_player_switch_slider_drag_and_hitboxes_at_all_resolutions() {
             };
             let mut send = |l: Layout, events| {
                 let mut next = None;
-                let _ = ctx.run_ui(
+                let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(full),
                         events,
@@ -313,6 +313,7 @@ fn mouse_player_switch_slider_drag_and_hitboxes_at_all_resolutions() {
                         next = ui.apply(l, &mut s);
                     },
                 );
+                output.textures_delta.clear();
                 next
             };
             if duel {
@@ -379,7 +380,7 @@ fn keyboard_isolated_and_enter_does_not_repeat() {
                 modifiers: Modifiers::NONE,
             })
             .collect();
-        let _ = ctx.run_ui(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 events,
                 ..Default::default()
@@ -395,6 +396,7 @@ fn keyboard_isolated_and_enter_does_not_repeat() {
                 );
             },
         );
+        output.textures_delta.clear();
     }
     assert_eq!(save.craft, [1, 20]);
 }
