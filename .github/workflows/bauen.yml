@@ -5,6 +5,9 @@ name: Bauen
 on:
   push:
     branches: [main]
+  # Vor dem Merge nur ein Testlauf unter Linux. Alle Plattformen folgen auf main.
+  pull_request:
+    paths-ignore: ['**.md', '.claude/**']
   workflow_dispatch:
     inputs:
       entwurf:
@@ -13,8 +16,13 @@ on:
         default: false
 permissions:
   contents: read
+# Ein neuer Stand im selben Pull Request löst den alten Lauf ab
+concurrency:
+  group: bauen-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   mac:
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -28,6 +36,7 @@ jobs:
           path: fertig/Jetblade-mac.zip
           if-no-files-found: error
   windows:
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -55,9 +64,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --release --locked
-      - run: bash paket/linux.sh fertig
-      - uses: actions/upload-artifact@v7
+      - run: cargo test --release --locked -q
+      - if: github.event_name != 'pull_request'
+        run: bash paket/linux.sh fertig
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
         with:
           name: Jetblade-linux
           path: fertig/Jetblade-linux.tar.gz

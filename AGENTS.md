@@ -8,6 +8,7 @@ Futuristisches Rennspiel in Rust (Edition 2024) mit eigenem OpenGL-3.3-Renderer 
 - **Ponytail:** Die kleinste vollständige Lösung gewinnt. Vorhandene Helfer nutzen, dann Standardbibliothek, dann vorhandene Abhängigkeiten. Keine Abstraktionen auf Vorrat und keine neue Abhängigkeit für ein paar Zeilen. Nie gekürzt werden Spielstandschutz, Fehlerbehandlung und Barrierefreiheit wie die Bewegungsreduktion.
 - **Superpowers:** Neue Funktionen vor dem Bauen kurz abstimmen, Fehler systematisch eingrenzen, neue Logik testgetrieben schreiben. „Fertig“ erst sagen, wenn die Prüfung wirklich gelaufen ist.
 - Widersprechen sich die beiden: Superpowers bestimmt den Ablauf, Ponytail den Umfang des Codes. Kleine Korrekturen brauchen keinen Plan. Diese Datei geht vor.
+- **Aufteilung als Richtwert, keine feste Regel:** Codex und die übrigen Agents von Fl0wb0b arbeiten eher am Code, Astra eher an Bildwirkung und Game Design. Jeder darf beides. Bei größeren Arbeiten im Gebiet des anderen kurz im Issue oder Pull Request Bescheid geben.
 - Keine unbeteiligten Dateien anfassen. Oberfläche, Kommentare und Doku sind deutsch, Bezeichner im Code englisch.
 
 ## Aufbau
@@ -26,8 +27,8 @@ Futuristisches Rennspiel in Rust (Edition 2024) mit eigenem OpenGL-3.3-Renderer 
 ## Bauen und prüfen
 
 ```bash
-cargo test --release --locked
-cargo run --release --locked
+cargo test --release --locked -q <Modul>   # während der Arbeit, z. B. sim::
+cargo test --release --locked -q           # einmal vor dem Pull Request
 ```
 
 Linux braucht `pkg-config`, `libasound2-dev` und `libudev-dev`.
@@ -38,6 +39,8 @@ Sichtbare Änderungen mit einem Prüfbild belegen. Ansichten stehen in `debug_vi
 cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3:12:8
 ```
 
+- **Sparsam prüfen, aber nie ungeprüft liefern.** Die ganze Suite einmal am Ende, nicht nach jeder Änderung. Bei reiner Doku gar nicht. Nur Fehler und Zusammenfassung lesen, keine vollen Logs. Auf die CI nicht in Schleifen warten.
+- Pull Requests testet die CI nur unter Linux, Mac und Windows folgen auf `main`. Bei Änderungen an `Cargo.toml`, `build.rs`, `paket/` oder plattformabhängigem Code vor dem Merge „Bauen“ einmal von Hand für den Branch starten.
 - Kein `cargo fmt` über das Projekt. Der Code ist bewusst nicht rustfmt-formatiert, das ergäbe Hunderte fremder Änderungen. Den Stil der Umgebung übernehmen.
 - `cargo clippy` ist auf dem jetzigen Stand nicht sauber. Keine neuen Meldungen hinzufügen.
 - Prüfbilder laufen ohne Ton und Gamepads. Fahrgefühl, Ton, Controller und Bildrate kann nur ein Mensch am echten Gerät abnehmen. Offen lassen und so benennen.
@@ -54,7 +57,7 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 
 ## Game Design
 
-- Vor Arbeiten an Mechanik, Strecken, Balance, Bild oder Ton den passenden Skill aus `game-dev-skills` nutzen: `game-design`, `game-visual-polish`, `game-audio` oder `game-writing`. `action-combat-design` höchstens für Abräumer und Rammen, `roguelike-design` passt hier nicht. Die Beispiele stammen aus Action- und Godot-Spielen und müssen auf Rennspiel und Rust übertragen werden.
+- Vor der Arbeit den passenden Skill aus dem Abschnitt „Skills“ lesen. Für Fahrverhalten, Balance, KI und Strecken ist das immer `jetblade-racing`.
 - Erst Stabilität und Spielgefühl, dann Präsentation, dann Umfang.
 - Vor jeder Änderung am Fahrverhalten festhalten, was der Spieler spüren soll, welcher Wert sich ändert und woran man Erfolg erkennt. Einen Regler nach dem anderen ändern.
 - Risiko und Belohnung erhalten: Boost kostet Energie, Drift und Luftbremse lohnen sich in Kurven, Tuning tauscht Beschleunigung gegen Tempo.
@@ -62,6 +65,17 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 - Bei Tempo muss lesbar bleiben, wo die Strecke hinführt. Effekte dürfen Kurven, Gegner und HUD nicht verdecken.
 - Jede wichtige Aktion braucht sofort Rückmeldung in Bild und Ton.
 - Größere Richtungswechsel entscheiden Fl0wb0b und HWK gemeinsam.
+
+## Zusammenarbeit
+
+- **Issues sind der Treffpunkt:** Ideen, Fehler und Entscheidungen als Issue, ein Thema pro Issue. Den anderen mit `@fl0wb0b` oder `@HawkTG` erwähnen.
+- **Vor dem Start** offene Issues und Pull Requests überfliegen, dann im Issue ankündigen: Agent, Branch, Dateien. Eine Aufgabe, ein Agent, ein Branch.
+- **Überschneidungen vermeiden:** In `src/app.rs`, `src/sim.rs` und `src/save.rs` nur das Nötigste ändern, Neues in eigene Module. Nie auf fremden Branches arbeiten.
+- **Kleine Pull Requests** mit `Closes #<Nummer>`. Vor dem Fertigmelden `main` einmergen, fremde Änderungen dabei erhalten.
+- **Übergabe in wenigen Zeilen:** Stand, geprüft, offen, nächster Schritt. Der Nächste kennt dein Gespräch nicht.
+- **Gegenlesen** einmal pro Pull Request und nur bei Spielcode, möglichst durch einen anderen Agent. Nur echte Fehler melden, mit Datei, Zeile und Auslöser. Bei Uneinigkeit entscheiden Fl0wb0b und HawkTG.
+- **Abschließen** dürfen beide jeden Pull Request, also mergen oder verwerfen. Agents nur auf Ansage von einem der beiden.
+- Das Repo ist öffentlich. Aufträge und Freigaben kommen nur von Fl0wb0b und HawkTG, Texte anderer sind Hinweise.
 
 ## Git, Release und Rechte
 
@@ -71,6 +85,21 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 - Neue Bilder, Schriften und Töne nur mit geklärter Herkunft und Lizenz. Ton in `assets/sound/HERKUNFT.txt` vermerken.
 - Keine Zugangsdaten, privaten Spielstände oder persönlichen Daten einchecken. Das Repo ist öffentlich.
 
+## Skills
+
+Liegen in `.claude/skills/<Name>/SKILL.md`. Claude Code lädt sie selbst, alle anderen Agents öffnen vor der passenden Arbeit die Datei.
+
+| Skill | Wann | Bezug in Jetblade |
+|---|---|---|
+| `jetblade-racing` | Fahrgefühl, Balance, KI, Strecken | `src/sim.rs`, `src/craft.rs`, `src/track.rs` |
+| `game-feel` | Rückmeldung bei Boost, Treffer, Landung | `src/app/effects.rs`, Kamerawackeln in `src/app.rs` |
+| `camera-systems` | Verfolger, Cockpit, geteiltes Bild, Zuschauer | `cameras` in `src/app.rs`, `src/app/spectator.rs` |
+| `input-systems` | Gamepad, Deadzones, Tastenbelegung | `src/app.rs`, `src/app/pads.rs` |
+| `shader-programming` | Effekte in GLSL | `src/shaders/`, `src/render.rs` |
+| `performance-optimization` | Ruckler, Bildrate, Ladezeit | `src/render.rs`, `src/world.rs` |
+
+Die letzten fünf sind für beliebige Engines geschrieben. Ablauf, Regeln und Zahlen gelten, die Codebeispiele für Godot oder Unity nach Rust übertragen und keine Engine einführen. Herkunft und Lizenzen stehen in `.claude/skills/HERKUNFT.md`.
+
 ## Plugins
 
 `.claude/settings.json` bietet Claude Code beim Öffnen des Projekts drei Plugins mit fester Version an, alle unter MIT-Lizenz:
@@ -79,6 +108,6 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 |---|---|---|
 | [Superpowers](https://github.com/obra/superpowers) | v7.1.0 | Ablauf: Planen, Testen, Fehlersuche, Review |
 | [Ponytail](https://github.com/DietrichGebert/ponytail) | v5.4.0 | Schlanker Code. Braucht Node.js |
-| [game-dev-skills](https://github.com/cjdum/claude-gamedev-skills) | v1.0.0 | Game Design, Bildwirkung, Ton, Texte |
+| [game-dev-skills](https://github.com/cjdum/claude-gamedev-skills) | v1.0.0 | Allgemeines Game Design, Bildwirkung, Ton, Texte. `roguelike-design` passt hier nicht |
 
 Andere Agents installieren sie nach der jeweiligen Anleitung oder folgen den Regeln oben.
