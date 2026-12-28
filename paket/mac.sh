@@ -4,6 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Die beiden Bundle-Felder erhalten nur den numerischen Teil der Cargo-Version.
+version=${version%%[-+]*}
 ziel=${CARGO_TARGET_DIR:-target}
 aus=${1:-$ziel/paket}
 export MACOSX_DEPLOYMENT_TARGET=11.0
