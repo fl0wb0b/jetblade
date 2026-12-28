@@ -1,7 +1,7 @@
 //! Einstellungen im gleichen Koordinatensystem wie die übrigen Menüs.
 use super::{App, Nav, STYLES, Screen};
 use crate::audio::Sfx;
-use crate::save::{HudSettings, HudStyle, Save};
+use crate::save::{FxLevel, HudSettings, HudStyle, Save};
 use crate::ui::*;
 use eframe::egui::{
     self, Align2, Event, InputState, PointerButton, Pos2, Rect, Stroke, pos2, vec2,
@@ -26,6 +26,10 @@ enum Setting {
     Map,
     Messages,
     Animations,
+    Speed,
+    Fov,
+    Trails,
+    Collisions,
 }
 
 use Setting::*;
@@ -48,6 +52,40 @@ const HUD_ROWS: [(Setting, &str); 7] = [
     (Messages, "Rennmeldungen"),
     (Animations, "HUD-Animationen"),
 ];
+const FX_ROWS: [(Setting, &str); 4] = [
+    (Speed, "Geschwindigkeitseffekte"),
+    (Fov, "Dynamisches Sichtfeld"),
+    (Trails, "Triebwerksspuren"),
+    (Collisions, "Kollisionspartikel"),
+];
+
+const LEVELS: [(FxLevel, &str); 4] = [
+    (FxLevel::Off, "Aus"),
+    (FxLevel::Subtle, "Dezent"),
+    (FxLevel::Normal, "Normal"),
+    (FxLevel::Strong, "Intensiv"),
+];
+
+fn level_index(level: FxLevel) -> usize {
+    LEVELS.iter().position(|v| v.0 == level).unwrap_or(2)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Page {
+    #[default]
+    Game,
+    Hud,
+    Visuals,
+}
+
+impl Page {
+    const ALL: [Self; 3] = [Self::Game, Self::Hud, Self::Visuals];
+
+    fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+}
+
 const DESIGNS: [(HudStyle, &str); 3] = [
     (HudStyle::Classic, "Klassisch"),
     (HudStyle::Modern, "Modern"),
@@ -74,6 +112,16 @@ impl Setting {
             Music | Effects | Size | Background | Text => {
                 let (v, min, max) = self.range(save);
                 Value::Slider(v, (v - min) as f32 / (max - min) as f32)
+            }
+            Speed => Value::Choice(LEVELS[level_index(save.effects.speed)].1),
+            Trails => Value::Choice(LEVELS[level_index(save.effects.trails)].1),
+            Fov | Collisions => {
+                let on = if matches!(self, Fov) {
+                    save.effects.dynamic_fov
+                } else {
+                    save.effects.collisions
+                };
+                Value::Toggle(on, if on { "An" } else { "Aus" })
             }
             Design => Value::Choice(DESIGNS[design_index(&save.hud)].1),
             Map => Value::Toggle(
@@ -149,6 +197,16 @@ impl Setting {
             Music | Effects | Size | Background | Text => {
                 return self.set(save, self.range(save).0 + direction * 5);
             }
+            Speed | Trails => {
+                let level = if matches!(self, Speed) {
+                    &mut save.effects.speed
+                } else {
+                    &mut save.effects.trails
+                };
+                *level = LEVELS[cycle(level_index(*level), LEVELS.len())].0;
+            }
+            Fov => save.effects.dynamic_fov = !save.effects.dynamic_fov,
+            Collisions => save.effects.collisions = !save.effects.collisions,
             Design => save.hud.style = DESIGNS[cycle(design_index(&save.hud), DESIGNS.len())].0,
             Map => save.hud.minimap = !save.hud.minimap,
             Messages => save.hud.messages = !save.hud.messages,
@@ -169,7 +227,7 @@ enum Control {
     More,
     Slider,
     Switch,
-    Page(bool),
+    Page(Page),
     Back,
 }
 
@@ -199,10 +257,10 @@ impl Row {
         }
     }
 
-    fn tab(self, hud: bool) -> Rect {
+    fn tab(self, page: Page) -> Rect {
         let z = self.area.height() / 60.0;
         Rect::from_min_size(
-            self.area.min + vec2(if hud { 596.0 } else { 435.0 }, -93.0) * z,
+            self.area.min + vec2(435.0 + page as usize as f32 * 161.0, -93.0) * z,
             vec2(155.0, 48.0) * z,
         )
     }
@@ -213,7 +271,10 @@ impl Row {
     }
 
     fn hit(self, setting: Setting, p: Pos2) -> Option<Control> {
-        if matches!(setting, Fullscreen | Motion | Map | Messages | Animations) {
+        if matches!(
+            setting,
+            Fullscreen | Motion | Map | Messages | Animations | Fov | Collisions
+        ) {
             return skew_contains(self.switch, p).then_some(Control::Switch);
         }
         if skew_contains(self.less, p) {
@@ -250,7 +311,7 @@ pub(super) fn pressed(i: &InputState, target: egui::Key) -> bool {
 
 #[derive(Default)]
 pub(super) struct Interaction {
-    pub(super) hud_page: bool,
+    pub(super) page: Page,
     held: Option<Control>,
     dirty: bool,
     // Ein in den Einstellungen begonnener Klick gehört nie dem Folgemenü.
@@ -259,7 +320,11 @@ pub(super) struct Interaction {
 
 impl Interaction {
     fn items(&self) -> &'static [(Setting, &'static str)] {
-        if self.hud_page { &HUD_ROWS } else { &ROWS }
+        match self.page {
+            Page::Game => &ROWS,
+            Page::Hud => &HUD_ROWS,
+            Page::Visuals => &FX_ROWS,
+        }
     }
 
     pub(super) fn begin_frame(&mut self, i: &InputState) {
@@ -311,7 +376,7 @@ impl Interaction {
             && !i.pointer.primary_down()
             && !i.pointer.primary_released()
         {
-            self.hud_page = !self.hud_page;
+            self.page = self.page.next();
             *sel = 0;
             return false;
         }
@@ -332,11 +397,11 @@ impl Interaction {
                         continue;
                     }
                     if self.held.is_none()
-                        && let Some(hud) = [false, true]
+                        && let Some(page) = Page::ALL
                             .into_iter()
                             .find(|&v| skew_contains(rows[0].tab(v), pos))
                     {
-                        self.held = Some(Control::Page(hud));
+                        self.held = Some(Control::Page(page));
                         continue;
                     }
                     if self.held.is_none()
@@ -359,9 +424,9 @@ impl Interaction {
                         if key == Control::Back {
                             return skew_contains(rows[0].back(), pos);
                         }
-                        if let Control::Page(hud) = key {
-                            if skew_contains(rows[0].tab(hud), pos) {
-                                self.hud_page = hud;
+                        if let Control::Page(page) = key {
+                            if skew_contains(rows[0].tab(page), pos) {
+                                self.page = page;
                                 *sel = 0;
                             }
                             return false;
@@ -423,8 +488,9 @@ impl App {
         let before = (self.save.music, self.save.sfx);
         let fullscreen = self.save.fullscreen;
         let selected = self.sel;
-        let old_page = self.options.hud_page;
-        let camera = (self.save.cam, self.save.reduced_motion);
+        let old_page = self.options.page;
+        let camera = self.save.cam;
+        let projection = (self.save.reduced_motion, self.save.effects.dynamic_fov);
         let style = self.save.hud.style;
         let (pointer, back) = ctx.input(|i| {
             let back = self
@@ -433,8 +499,10 @@ impl App {
             (i.pointer.hover_pos().filter(|_| i.focused), back)
         });
         if self.paused {
-            if camera != (self.save.cam, self.save.reduced_motion) {
+            if camera != self.save.cam {
                 self.cams.iter_mut().for_each(|c| c.fresh = true);
+                self.cameras(0.0);
+            } else if projection != (self.save.reduced_motion, self.save.effects.dynamic_fov) {
                 self.cameras(0.0);
             }
             if style == HudStyle::Classic && style != self.save.hud.style {
@@ -453,7 +521,7 @@ impl App {
         if self.options.held.is_none() && self.options.dirty {
             self.options.finish(&self.save);
             self.audio.play(Sfx::Pick, 0.8, 0.0);
-        } else if old_page != self.options.hud_page || (selected != self.sel && n.dy != 0) {
+        } else if old_page != self.options.page || (selected != self.sel && n.dy != 0) {
             self.audio.play(Sfx::Click, 0.8, 0.0);
         }
 
@@ -467,8 +535,13 @@ impl App {
             PAPER,
         );
         for (control, label, r) in [
-            (Control::Page(false), "Spiel", rows[0].tab(false)),
-            (Control::Page(true), "Renn-HUD", rows[0].tab(true)),
+            (Control::Page(Page::Game), "Spiel", rows[0].tab(Page::Game)),
+            (Control::Page(Page::Hud), "Renn-HUD", rows[0].tab(Page::Hud)),
+            (
+                Control::Page(Page::Visuals),
+                "Effekte",
+                rows[0].tab(Page::Visuals),
+            ),
             (Control::Back, "Zurück", rows[0].back()),
         ] {
             let hot = pointer.is_some_and(|p| skew_contains(r, p))
@@ -480,7 +553,7 @@ impl App {
                 GOLD
             } else if hot {
                 PAPER
-            } else if control == Control::Page(self.options.hud_page) {
+            } else if control == Control::Page(self.options.page) {
                 RED
             } else {
                 INK
@@ -520,11 +593,32 @@ impl App {
                 Align2::LEFT_CENTER,
                 label,
                 W::Bold,
-                36.0,
+                if self.options.page == Page::Visuals {
+                    30.0
+                } else {
+                    36.0
+                },
                 fg,
             );
 
             row.draw(k, setting.value(&self.save), fg, hover, held);
+        }
+        if self.options.page == Page::Visuals {
+            let hint = if self.save.reduced_motion {
+                "Kamera reduziert · Sichtfeld fest, keine Randlinien oder Kamerastöße"
+            } else {
+                "Geschwindigkeitseffekte steuern Randlinien, Luftstrom und Drift."
+            };
+            let rect = Rect::from_min_size(rows[4].area.min, vec2(764., 50.) * z);
+            k.skew(rect, a(INK, 0.80));
+            k.text(
+                rect.left_center() + vec2(30., 0.) * z,
+                Align2::LEFT_CENTER,
+                hint,
+                W::Bold,
+                23.,
+                MINT,
+            );
         }
         self.foot(
             k,

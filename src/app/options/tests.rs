@@ -286,7 +286,7 @@ fn escape_while_holding_slider_does_not_click_through_to_main() {
 fn hud_page_reuses_controls_without_touching_audio() {
     let mut m = Menu::default();
     m.click(720., 71.);
-    assert!(m.state.hud_page);
+    assert!(m.state.page == Page::Hud);
     m.click(756., 170.);
     assert_eq!(m.save.hud.style, HudStyle::Minimal);
     m.click(756., 170.);
@@ -316,7 +316,7 @@ fn hud_page_reuses_controls_without_touching_audio() {
             ..Default::default()
         },
     );
-    assert!(!m.state.hud_page);
+    assert_eq!(m.state.page, Page::Visuals);
     assert_eq!(m.sel, 0);
 }
 
@@ -332,7 +332,7 @@ fn hud_drag_locks_page_and_respects_limits() {
     m.frame(vec![button(524., 314., true)], Nav::default());
     m.frame(vec![Event::PointerMoved(pos2(-100., 71.))], tab);
     assert_eq!(m.save.hud.background_opacity, 0);
-    assert!(m.state.hud_page && m.state.dirty);
+    assert!(m.state.page == Page::Hud && m.state.dirty);
     m.frame(vec![button(900., 71., false)], Nav::default());
     assert_eq!(m.save.hud.background_opacity, 100);
     assert!(m.state.held.is_none());
@@ -352,14 +352,14 @@ fn hud_drag_locks_page_and_respects_limits() {
     );
     assert_eq!(m.save.hud.size, 95);
     m.click(550., 71.);
-    assert!(!m.state.hud_page);
+    assert_eq!(m.state.page, Page::Game);
 }
 
 #[test]
 fn back_button_requires_matching_release_on_both_pages() {
     let mut m = Menu::default();
     for hud in [false, true] {
-        m.state.hud_page = hud;
+        m.state.page = if hud { Page::Hud } else { Page::Game };
         assert!(!m.frame(vec![button(710., 690., true)], Nav::default()));
         assert!(!m.frame(vec![button(420., 314., false)], Nav::default()));
         assert!(!m.frame(vec![button(420., 314., true)], Nav::default()));
@@ -385,7 +385,7 @@ fn gamepad_pages_sliders_and_back() {
     for b in [North, DPadDown, DPadDown, DPadLeft, DPadDown, DPadLeft] {
         assert!(!m.frame(vec![], nav(b)));
     }
-    assert!(m.state.hud_page);
+    assert!(m.state.page == Page::Hud);
     assert_eq!(
         (m.save.hud.background_opacity, m.save.hud.text_opacity),
         (45, 95)
@@ -415,4 +415,44 @@ fn independent_hud_sliders_clamp_and_round() {
     }
     assert_eq!(m.save.hud.size, 80);
     assert_eq!((m.save.music, m.save.sfx), (0.6, 0.8));
+}
+
+#[test]
+fn effects_page_cycles_with_pad_and_persists_all_four_rows() {
+    use crate::save::FxLevel;
+    let mut m = Menu::default();
+    m.click(880., 71.);
+    assert_eq!(m.state.page, Page::Visuals);
+    m.click(756., 170.);
+    m.click(736., 242.);
+    m.click(380., 314.);
+    m.click(736., 386.);
+    let fx = m.save.effects;
+    assert_eq!((fx.speed, fx.trails), (FxLevel::Strong, FxLevel::Subtle));
+    assert!(!fx.dynamic_fov && !fx.collisions && m.state.dirty);
+    m.frame(
+        vec![],
+        Nav {
+            dy: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(m.sel, 0);
+    m.frame(
+        vec![],
+        Nav {
+            dx: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(m.save.effects.speed, FxLevel::Off);
+    let mut n = Nav::default();
+    n.pad(gilrs::Button::North);
+    for page in [Page::Game, Page::Hud, Page::Visuals] {
+        m.frame(vec![], n);
+        assert_eq!(m.state.page, page);
+    }
+    let fresh: Save = serde_json::from_slice(&serde_json::to_vec(&m.save).unwrap()).unwrap();
+    assert_eq!(fresh.effects, m.save.effects);
+    assert_eq!(fresh.hud, Save::default().hud);
 }

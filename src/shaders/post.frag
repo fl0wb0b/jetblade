@@ -5,9 +5,34 @@ out vec4 oCol;
 uniform sampler2D uTex, uBloom;
 uniform vec2 uPx;
 uniform int uPass, uStyle;
-uniform float uSpeed, uExposure, uTime, uFade, uWarn;
+uniform vec3 uFlow; // Tempo, Boost, Windschatten je Ansicht
+uniform float uExposure, uTime, uFade, uWarn;
 
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+
+// Strahlen mit festen Winkeln. Nur die weiche Hülle wandert, kein
+// Zufallswechsel zwischen Bildern. Alle Koordinaten sind viewportlokal.
+vec3 airflow(vec3 c, vec2 d) {
+    float x = abs(d.x);
+    if (x <= 0.275 || (uFlow.x + uFlow.z) <= 0.001) return c;
+    float edge = smoothstep(0.275, 0.485, x) * (1.0 - 0.68 * smoothstep(0.29, 0.44, abs(d.y)));
+    float slope = d.y / x;
+    float ray = slope * 13.0;
+    float seed = fract(floor(ray) * 0.618034 + sign(d.x) * 0.23);
+    float center = 0.28 + 0.44 * seed;
+    float width = clamp(uPx.y * 17.0 / x, 0.035, 0.19);
+    float line = 1.0 - smoothstep(0.0, width, abs(fract(ray) - center));
+    float cycle = fract(uTime * (1.35 + seed * 0.85) + seed * 8.0);
+    float band = 1.0 - smoothstep(0.015, 0.105 + uFlow.y * 0.025, abs(x - (0.13 + cycle * 0.55)));
+    float streak = line * band * uFlow.x;
+    // Zwei türkisfarbene Strömungsbänder seitlich unter dem Horizont.
+    float wave = slope + 0.26 + 0.13 * x + 0.035 * sin(13.0 * x - 5.0 * uTime);
+    float wake = 1.0 - smoothstep(0.0, width * 0.32, abs(abs(wave) - 0.075));
+    wake *= uFlow.z * (0.76 + 0.24 * sin(29.0 * x - 9.0 * uTime));
+    vec3 tint = mix(vec3(0.64, 0.88, 1.0), vec3(1.0, 0.85, 0.55), min(uFlow.y, 1.0));
+    c = mix(c, tint, edge * (0.30 * streak + 0.035 * uFlow.y));
+    return mix(c, vec3(0.10, 0.98, 0.84), edge * wake * 0.48);
+}
 
 void main() {
     if (uPass == 0) { // hell + verkleinern
@@ -34,7 +59,7 @@ void main() {
     } else {
         vec2 d = vUV - vec2(0.5, 0.52);
         float r = dot(d, d);
-        float b = uSpeed * smoothstep(0.03, 0.42, r) * 0.085;
+        float b = min(uFlow.x, 1.4) * smoothstep(0.055, 0.44, r) * 0.058;
         float j = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
         vec3 c = vec3(0.0);
         float ca = 0.0012 * r * 4.0 + b * 0.05;
@@ -62,8 +87,9 @@ void main() {
         c = aces(c);
         float g = dot(c, vec3(0.3, 0.59, 0.11));
         c = mix(vec3(g), c, uStyle == 3 ? 1.10 : (uStyle == 0 ? 1.32 : (uStyle == 1 ? 1.25 : 0.92)));
+        c = airflow(c, d);
         c = mix(c, vec3(0.85, 0.08, 0.03), uWarn * smoothstep(0.10, 0.5, r) * 0.55);
-        c = pow(c, vec3(1.0 / 2.2));
+        c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
         c += (j - 0.5) / 160.0;
         oCol = vec4(c * uFade, 1.0);
     }

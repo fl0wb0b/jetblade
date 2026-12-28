@@ -333,7 +333,7 @@ impl Mixer {
                     0.62 * (0.55 + 0.45 * gas),
                     0.40 * sp * (0.45 + 0.55 * gas),
                     0.75 * sp * sp + 0.55 * slide,
-                    0.14 * gas + 0.75 * boost,
+                    0.14 * gas * (0.72 + 0.28 * sp.min(1.0)) + 0.80 * boost,
                     0.7 * charge,
                 ];
                 let mut v = [[0.0f32; 2]; 5];

@@ -117,6 +117,48 @@ impl From<StoredHud> for HudSettings {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxLevel {
+    Off,
+    Subtle,
+    Strong,
+    #[default]
+    #[serde(other)]
+    Normal,
+}
+
+impl FxLevel {
+    pub fn gain(self) -> f32 {
+        match self {
+            Self::Off => 0.0,
+            Self::Subtle => 0.50,
+            Self::Normal => 1.0,
+            Self::Strong => 1.45,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    pub speed: FxLevel,
+    pub dynamic_fov: bool,
+    pub trails: FxLevel,
+    pub collisions: bool,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self {
+            speed: FxLevel::Normal,
+            dynamic_fov: true,
+            trails: FxLevel::Normal,
+            collisions: true,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Save {
@@ -128,6 +170,7 @@ pub struct Save {
     pub fullscreen: bool,
     pub reduced_motion: bool,
     pub hud: HudSettings,
+    pub effects: Effects,
     pub craft: [usize; 2],
     pub tune: [f32; 2],
     pub cam: usize,
@@ -138,7 +181,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Self {
-        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, hud: HudSettings::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
+        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, hud: HudSettings::default(), effects: Effects::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
     }
 }
 

@@ -10,11 +10,11 @@ use crate::world::{self, World};
 use eframe::egui::{self, Align2, Color32, Key, Pos2, Rect, Stroke, pos2, vec2};
 use eframe::egui_glow;
 use glam::{Mat4, Vec3};
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
+mod effects;
 mod hud;
 mod options;
 mod pause;
@@ -43,6 +43,8 @@ struct Particle {
     col: Vec3,
     grav: f32,
     stretch: f32,
+    contact: bool,
+    base: Vec3,
 }
 
 struct Cup {
@@ -128,7 +130,9 @@ pub struct App {
     cams: Vec<Cam>,
     demo_cut: f32,
     parts: Vec<Particle>,
-    trails: Vec<VecDeque<Vec3>>,
+    motion: Vec<effects::Motion>,
+    contacts: effects::Contacts,
+    last_scene: Option<Arc<Scene>>,
     nozzles: Vec<Vec<(Vec3, f32)>>,
     notes: [Option<Note>; 2],
     dashboard: hud::Dashboard,
@@ -226,8 +230,10 @@ impl App {
             time: 0.0,
             cams: vec![],
             demo_cut: 0.0,
-            parts: vec![],
-            trails: vec![VecDeque::new(); 30],
+            parts: Vec::with_capacity(effects::PARTICLES),
+            motion: Vec::with_capacity(30),
+            contacts: Default::default(),
+            last_scene: None,
             nozzles: CRAFTS.iter().map(|c| craft::build(c).nozzles).collect(),
             notes: [None, None],
             dashboard: Default::default(),
@@ -351,7 +357,7 @@ impl App {
     fn begin(&mut self, tr: Arc<Track>) {
         self.map = tr.outline(200);
         self.parts.clear();
-        self.trails.iter_mut().for_each(|t| t.clear());
+        self.contacts = Default::default();
         self.notes = [None, None];
         self.reset_input();
         self.gaps = [0.0; 30];
@@ -412,6 +418,8 @@ impl App {
         let views = humans.max(1);
         self.cams = (0..views).map(|_| Cam { pos: Vec3::ZERO, fwd: Vec3::Z, up: Vec3::Y, fov: 70.0, shake: 0.0, fresh: true }).collect();
         self.demo_cut = 0.0;
+        self.motion.clear();
+        self.motion.extend(r.ships.iter().map(effects::Motion::new));
         self.race = Some(r);
     }
 
@@ -422,7 +430,7 @@ impl App {
     fn go(&mut self, s: Screen) {
         if self.screen == Screen::Options {
             self.options.finish(&self.save);
-            self.options.hud_page = false;
+            self.options.page = options::Page::Game;
         }
         self.screen = s;
         self.sel = match s {
@@ -619,22 +627,22 @@ impl App {
         self.notify(h, text, sub, col, 3);
     }
 
-    fn burst(&mut self, p: Vec3, n: usize, speed: f32, col: Vec3, size: f32, life: f32, base: Vec3) {
-        for _ in 0..n {
-            let d = Vec3::new(self.rng.range(-1., 1.), self.rng.range(-0.4, 1.), self.rng.range(-1., 1.)).normalize_or_zero();
-            let k = self.rng.range(0.3, 1.0);
-            let l = life * self.rng.range(0.4, 1.0);
-            self.parts.push(Particle { p, v: base + d * speed * k, life: l, max: l, size: size * self.rng.range(0.5, 1.2), col, grav: 30.0, stretch: 0.02 });
-        }
-    }
-
     fn run(&mut self, dt: f32) {
         let auto = self.demo || self.auto;
         let Some(mut r) = self.race.take() else { return };
         self.acc += simulation_delta(dt);
         while self.acc >= DT {
             self.acc -= DT;
+            let first = r.events.len();
             r.step(&self.pend, auto);
+            for e in &r.events[first..] {
+                if let Event::Kick(i) = e {
+                    self.motion[*i].kick();
+                }
+            }
+            for (motion, ship) in self.motion.iter_mut().zip(&r.ships) {
+                motion.step(ship, DT);
+            }
             for p in &mut self.pend {
                 p.boost = false;
                 p.spin = false;
@@ -649,14 +657,15 @@ impl App {
             }
         }
         r.lag = self.acc;
-        let ev = std::mem::take(&mut r.events);
+        let mut ev = std::mem::take(&mut r.events);
         self.race = Some(r);
         if !self.demo {
             self.update_hud();
         }
-        for e in ev {
+        for e in ev.drain(..) {
             self.event(e);
         }
+        self.race.as_mut().unwrap().events = ev;
         let r = self.race.as_ref().unwrap();
         if self.demo {
             if r.time > 75.0 || r.ships.iter().filter(|s| s.active()).count() < 12 {
@@ -750,6 +759,12 @@ impl App {
             let s = &r.ships[i];
             r.track.at(s.s).t * s.vs
         };
+        let spray = |i: usize, point: Vec3| {
+            let s = &r.ships[i];
+            let (origin, _, up, right) = surface(&r.track, s.s, s.x, s.h);
+            let side = (point - origin).dot(right).signum();
+            vel(i) * 0.88 + up * 4.0 - right * (6.0 * side)
+        };
         let name = |i: usize| CRAFTS[r.ships[i].craft].name;
         match e {
             Event::Countdown(c) => {
@@ -774,8 +789,9 @@ impl App {
             }
             Event::Pad(..) => {}
             Event::Rail(i, f, p) => {
-                let (v, w, n) = (vel(i), who(i), near(i));
-                self.burst(p, 7, 26.0, Vec3::new(9.0, 5.0, 1.8), 0.13, 0.5, v * 0.75);
+                let (v, w, n) = (spray(i, p), who(i), near(i));
+                let emit = self.contacts.admit(i, i, r.time) && self.save.effects.collisions;
+                effects::Burst::Rail.emit(&mut self.parts, &mut self.rng, p, v, emit);
                 if let Some(h) = w {
                     self.audio.play(Sfx::Rail, (f / 25.0).clamp(0.3, 1.0), 0.0);
                     if let Some(c) = self.cams.get_mut(h) {
@@ -786,8 +802,9 @@ impl App {
                 }
             }
             Event::Bump(i, j, f, p) => {
-                let (v, a, b, n) = (vel(i), who(i), who(j), near(i));
-                self.burst(p, 9, 22.0, Vec3::new(8.0, 6.0, 3.6), 0.12, 0.45, v * 0.85);
+                let (v, a, b, n) = (spray(i, p), who(i), who(j), near(i));
+                let emit = self.contacts.admit(i, j, r.time) && self.save.effects.collisions;
+                effects::Burst::Bump.emit(&mut self.parts, &mut self.rng, p, v, emit);
                 for h in [a, b].into_iter().flatten() {
                     self.audio.play(Sfx::Hit, (f / 30.0).clamp(0.35, 1.0), 0.0);
                     if let Some(c) = self.cams.get_mut(h) {
@@ -800,8 +817,8 @@ impl App {
             }
             Event::Explode(i, p) => {
                 let (v, w, n) = (vel(i), who(i), near(i));
-                self.burst(p, 46, 42.0, Vec3::new(11.0, 4.6, 1.2), 0.75, 1.1, v * 0.35);
-                self.burst(p, 40, 75.0, Vec3::new(12.0, 9.0, 5.0), 0.16, 1.3, v * 0.4);
+                effects::Burst::Fire.emit(&mut self.parts, &mut self.rng, p, v * 0.35, true);
+                effects::Burst::Debris.emit(&mut self.parts, &mut self.rng, p, v * 0.4, true);
                 if w.is_some() || n > 0.1 {
                     self.audio.play(Sfx::Boom, if w.is_some() { 1.0 } else { n * 0.7 }, 0.0);
                 }
@@ -880,21 +897,8 @@ impl App {
 
     fn trail_update(&mut self) {
         let Some(r) = &self.race else { return };
-        for (i, t) in self.trails.iter_mut().enumerate() {
-            let Some(s) = r.ships.get(i) else { continue };
-            if !s.active() {
-                t.clear();
-                continue;
-            }
-            let p = &self.frame_poses[i];
-            let q = p.pos + p.up * 0.4 - p.fwd * 3.0;
-            if t.back().is_none_or(|b| b.distance(q) > 2.0) {
-                t.push_back(q);
-            }
-            let keep = if s.boost_t > 0.0 || s.pad_t > 0.0 { 26 } else { 9 };
-            while t.len() > keep {
-                t.pop_front();
-            }
+        for ((fx, ship), pose) in self.motion.iter_mut().zip(&r.ships).zip(&self.frame_poses) {
+            fx.record(pose, r.time + r.lag, ship.active());
         }
     }
 
@@ -932,7 +936,8 @@ impl App {
                 c.pos = at;
                 c.fwd = (aim - at).normalize();
                 c.up = up;
-                c.fov = if demo { 58.0 } else { 62.0 };
+                c.fov = if demo { 58.0 } else if r.time < 0.0 { 62.0 + 6.0 * q }
+                    else { effects::ease(c.fov, 62.0, 4.0, dt) };
                 c.fresh = true;
                 continue;
             }
@@ -941,25 +946,42 @@ impl App {
             let k = if c.fresh { 1.0 } else { 1.0 - (-13.0 * dt).exp() };
             c.fwd = c.fwd.lerp(heading, k).normalize();
             c.up = c.up.lerp(n, k).normalize();
-            let boost = s.boost_t > 0.0 || s.pad_t > 0.0;
             let (back, high) = [(8.6, 3.0), (12.5, 4.6), (-1.2, 1.35)][self.save.cam.min(2)];
             let back = if back > 0.0 { back + 1.4 * sp } else { back };
             // Die Verfolgerkamera wippt nicht mit, wenn sich der Gleiter in die Kurve legt
             let base = if back > 0.0 { p.pos - p.shove } else { p.pos } - c.up * 0.4;
             c.pos = base - c.fwd * back + c.up * high;
             c.fwd = c.fwd.normalize();
-            let f = if self.save.reduced_motion { 68.0 } else { 68.0 + 13.0 * sp + if boost { 11.0 } else { 0.0 } };
-            c.fov += (f - c.fov) * if c.fresh { 1.0 } else { (4.0 * dt).min(1.0) };
+            c.fov = self.motion[i].fov(&self.save);
             c.fresh = false;
         }
     }
 
-    fn scene(&mut self, px: [u32; 2]) -> Scene {
+    // egui darf den Callback länger behalten. Nur exklusiv verfügbare
+    // Szenen wiederverwenden, niemals einen noch sichtbaren Frame ändern.
+    fn scene(&mut self, px: [u32; 2]) -> Arc<Scene> {
+        let mut scene = self.last_scene.take().unwrap_or_default();
+        if Arc::get_mut(&mut scene).is_none() {
+            scene = Arc::default();
+        }
+        let sc = Arc::get_mut(&mut scene).unwrap();
+        sc.views.clear();
+        sc.ships.clear();
+        sc.glows.clear();
+        for batch in &mut sc.sparks { batch.clear(); }
+        sc.time = self.time;
+        sc.flash = if self.save.reduced_motion { 0.0 } else { self.flash };
+        sc.fade = self.fade;
+        sc.quality = self.save.quality;
+        sc.style = self.save.style;
+        sc.showroom = false;
+        self.fill_scene(px, sc);
+        self.last_scene = Some(scene.clone());
+        scene
+    }
+
+    fn fill_scene(&self, px: [u32; 2], sc: &mut Scene) {
         let (w, h) = (px[0] as i32, px[1] as i32);
-        let mut sc = Scene {
-            views: vec![], ships: vec![], sparks: vec![], glows: vec![], time: self.time, flash: if self.save.reduced_motion { 0.0 } else { self.flash }, fade: self.fade,
-            quality: self.save.quality, style: self.save.style, showroom: false,
-        };
         if let Screen::Craft(p) = self.screen {
             let id = self.save.craft[p];
             let a = self.time * 0.45 + 0.6;
@@ -972,18 +994,18 @@ impl App {
             let fwd = (Vec3::new(1.5, 0.35, 0.0) - cam).normalize();
             let glow = Vec3::from(CRAFTS[id].glow);
             sc.glows.push((pos - f * 4.0 + u * 0.4, 5.0, glow));
-            let mut sp = vec![];
+            if sc.sparks.is_empty() { sc.sparks.push(vec![]); }
+            let sp = &mut sc.sparks[0];
             for &(n, rad) in &self.nozzles[id] {
                 let o = pos + r * n.x + u * n.y + f * n.z;
-                flame(&mut sp, cam, o, -f, rad, 1.1 + (self.time * 31.0).sin() * 0.08, glow);
+                flame(sp, cam, o, -f, rad, 1.1 + (self.time * 31.0).sin() * 0.08, glow);
             }
-            sc.sparks.push(sp);
-            sc.views.push(View { cam, fwd, up: Vec3::Y, fov: 44.0, rect: [0, 0, w, h], speed: 0.0, warn: 0.0, focus: pos, skip: None });
-            return sc;
+            sc.views.push(View { cam, fwd, up: Vec3::Y, fov: 44.0, rect: [0, 0, w, h], flow: Vec3::ZERO, warn: 0.0, focus: pos, skip: None });
+            return;
         }
-        let Some(r) = &self.race else { return sc };
+        let Some(r) = &self.race else { return };
         let split = self.cams.len() == 2;
-        let mut flames: Vec<(Vec3, Vec3, f32, f32, Vec3)> = vec![];
+        let mut engines = [effects::EngineLight::default(); 30];
         for (i, s) in r.ships.iter().enumerate() {
             if s.state == State::Out {
                 // Platz halten, damit die Nummern stimmen
@@ -993,17 +1015,8 @@ impl App {
             let p = &self.frame_poses[i];
             let hurt = s.last_hit.map_or(0.0, |(_, t)| (1.0 - (r.time - t) * 4.0).clamp(0.0, 1.0));
             sc.ships.push(ShipDraw { craft: s.craft, model: model(p.right, p.up, p.fwd, p.pos), hurt, visible: true });
-            let boost = s.boost_t > 0.0 || s.pad_t > 0.0;
-            let c = &CRAFTS[s.craft];
-            let mut col = Vec3::from(c.glow);
-            if s.boost_t > 0.0 {
-                col = Vec3::new(1.0, 0.55, 0.2);
-            }
-            let pw = (0.35 + s.gas * 0.65) * if boost { 2.1 } else { 1.0 };
-            for &(n, rad) in &self.nozzles[s.craft] {
-                flames.push((p.pos + p.right * n.x + p.up * n.y + p.fwd * n.z, -p.fwd, rad, pw * (1.0 + (self.time * 47.0 + i as f32).sin() * 0.1), col));
-            }
-            sc.glows.push((p.pos - p.fwd * 4.0 + p.up * 0.4, if boost { 9.0 } else { 3.5 } * (0.3 + s.gas * 0.7), col));
+            engines[i] = self.motion[i].engine(s, &self.save);
+            sc.glows.push((p.pos - p.fwd * 4.0 + p.up * 0.4, engines[i].light, engines[i].color));
         }
         if let (Some((c, g)), true) = (&self.ghost, r.time > 0.0) {
             if let Some([s, x, h, yaw]) = ghost_sample(g, r.time) {
@@ -1017,44 +1030,33 @@ impl App {
             let rect = if split { if v == 0 { [0, h - h / 2 + 1, w, h / 2 - 1] } else { [0, 0, w, h / 2 - 1] } } else { [0, 0, w, h] };
             let i = if self.demo { r.order[2.min(r.order.len() - 1)] } else { self.me(v) };
             let s = &r.ships[i];
-            let boost = if s.boost_t > 0.0 || s.pad_t > 0.0 { 0.75 } else { 0.0 };
-            let speed = if self.save.reduced_motion { 0.0 } else if self.demo || s.finish.is_some() && !self.auto || !s.active() { 0.15 } else { ((s.vs - 110.0) / 230.0).clamp(0.0, 1.0) * 0.75 + boost };
-            let sh = if self.save.reduced_motion { 0.0 } else { c.shake * c.shake * 0.35 };
+            let racing = !self.demo && s.active() && (s.finish.is_none() || self.auto) && r.time >= 0.0;
+            let fx = self.motion[i].camera(&self.save, racing);
+            let sh = if self.save.reduced_motion { 0.0 } else { c.shake * c.shake * 0.115 };
             let t = self.time;
             let rr = c.fwd.cross(c.up).normalize();
             let cam = c.pos + rr * (t * 71.0).sin() * sh + c.up * (t * 93.0).cos() * sh;
             let pitch = if self.demo || s.finish.is_some() && !self.auto || !s.active() || r.time < 0.0 { 0.0 } else { [0.10, 0.14, 0.02][self.save.cam.min(2)] };
-            let fwd = (c.fwd - c.up * pitch).normalize();
+            let fwd = (c.fwd - c.up * (pitch - fx.pitch)).normalize();
+            let up = (c.up + rr * fx.bank).normalize();
+            let fov = c.fov;
             let skip = (!self.demo && self.save.cam == 2 && s.active() && s.finish.is_none() && r.time > 0.0).then_some(i);
             let warn = if !self.demo && s.active() && s.energy < 25.0 && s.finish.is_none() { (1.0 - s.energy / 25.0) * if self.save.reduced_motion { 0.55 } else { 0.6 + 0.4 * (t * 9.0).sin() } } else { 0.0 };
-            let mut sp = vec![];
-            for f in &flames {
-                if f.0.distance_squared(cam) < 900.0 * 900.0 {
-                    flame(&mut sp, cam, f.0, f.1, f.2, f.3, f.4);
-                }
+            if sc.sparks.len() == v { sc.sparks.push(Vec::with_capacity(2048)); }
+            let sp = &mut sc.sparks[v];
+            let view = effects::ViewFx::new(&self.save, cam, fwd);
+            for (k, ship) in r.ships.iter().enumerate() {
+                if skip == Some(k) || !ship.active() { continue; }
+                self.motion[k].draw(&view, &self.frame_poses[k], &self.nozzles[ship.craft],
+                    engines[k], (r.time + r.lag) * 22.0 + k as f32, sp);
             }
-            for (k, tr) in self.trails.iter().enumerate() {
-                let Some(o) = r.ships.get(k) else { continue };
-                let col = Vec3::from(CRAFTS[o.craft].glow);
-                let hot = if o.boost_t > 0.0 || o.pad_t > 0.0 { 1.0 } else { 0.35 };
-                for (q, ab) in tr.iter().zip(tr.iter().skip(1)).enumerate() {
-                    let f = q as f32 / tr.len() as f32;
-                    let m = (*ab.0 + *ab.1) * 0.5;
-                    quad(&mut sp, cam, m, (*ab.1 - *ab.0) * 0.9, 0.55 * f + 0.1, col, 0.7 * f * hot);
-                }
+            for particle in &self.parts {
+                view.particle(sp, particle, self.save.effects.collisions);
             }
-            for p in &self.parts {
-                let f = p.life / p.max;
-                let ax = p.v * p.stretch;
-                let ax = if ax.length() < p.size { ax.normalize_or(Vec3::Y) * p.size } else { ax };
-                quad(&mut sp, cam, p.p, ax, p.size * (0.5 + 0.5 * f), p.col, f);
-            }
-            sc.sparks.push(sp);
             let focus = s.vs.max(0.0) * 0.12 + 30.0;
             let focus = r.track.at(s.s + focus).pos.lerp(c.pos, 0.35);
-            sc.views.push(View { cam, fwd, up: c.up, fov: if split { c.fov * 0.74 } else { c.fov }, rect, speed, warn, focus, skip });
+            sc.views.push(View { cam, fwd, up, fov: if split { fov * 0.74 } else { fov }, rect, flow: fx.flow, warn, focus, skip });
         }
-        sc
     }
 
     // ------------------------------------------------------------ Anzeigen
@@ -1829,14 +1831,8 @@ impl eframe::App for App {
         }
         let still = self.paused || matches!(self.screen, Screen::Craft(_));
         if !still {
+            effects::advance(&mut self.parts, sim_dt);
             self.run(sim_dt);
-            for p in &mut self.parts {
-                p.life -= dt;
-                p.v.y -= p.grav * dt;
-                p.p += p.v * dt;
-                p.v *= 1.0 - 1.2 * dt;
-            }
-            self.parts.retain(|p| p.life > 0.0);
             for n in &mut self.notes {
                 if let Some(q) = n {
                     q.t += sim_dt;
