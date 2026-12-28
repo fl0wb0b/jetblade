@@ -7,6 +7,36 @@ uniform vec2 uPx;
 uniform int uPass, uStyle;
 uniform vec3 uFlow; // Tempo, Boost, Windschatten je Ansicht
 uniform float uExposure, uTime, uFade, uWarn;
+uniform vec2 uProj, uSunAt; // halbe Bildmaße bei Tiefe 1, Sonne in Bildkoordinaten
+uniform vec3 uRay;
+uniform int uSteps;
+
+// Tiefe steckt als Kehrwert im Alphakanal, 0 = Himmel
+vec3 place(vec2 uv) { return vec3((uv * 2.0 - 1.0) * uProj, 1.0) / max(texture(uTex, uv).a, 1e-5); }
+float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+float occlusion() {
+    if (texture(uTex, vUV).a < 2e-4) return 1.0;
+    vec3 p = place(vUV);
+    // kleinere Nachbardifferenz nehmen, sonst entstehen an Kanten falsche Flächen
+    vec3 r = place(vUV + vec2(uPx.x, 0.0)) - p, l = p - place(vUV - vec2(uPx.x, 0.0));
+    vec3 u = place(vUV + vec2(0.0, uPx.y)) - p, d = p - place(vUV - vec2(0.0, uPx.y));
+    vec3 n = cross(abs(u.z) < abs(d.z) ? u : d, abs(r.z) < abs(l.z) ? r : l);
+    n /= max(length(n), 1e-6);
+    if (dot(n, p) > 0.0) n = -n;
+    // Reichweite wächst mit der Entfernung, damit auch ferne Bauten Halt bekommen
+    float reach = 1.3 + p.z * 0.02;
+    vec2 spread = min(vec2(reach / p.z) / (2.0 * uProj), vec2(0.10));
+    float turn = grain(gl_FragCoord.xy) * 6.2831853, sum = 0.0;
+    for (int i = 0; i < uSteps; i++) {
+        float q = (float(i) + 0.5) / float(uSteps), a = turn + float(i) * 2.3999632;
+        vec3 v = place(vUV + vec2(cos(a), sin(a)) * sqrt(q) * spread) - p;
+        float len = length(v) + 1e-4;
+        sum += max(dot(v, n) / len - 0.12, 0.0) * (1.0 - smoothstep(0.6, 1.6, len / reach));
+    }
+    float ao = 1.0 - clamp(sum / float(uSteps) * 2.1, 0.0, 0.85);
+    return mix(ao, 1.0, smoothstep(500.0, 1500.0, p.z));
+}
 
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 
@@ -56,6 +86,33 @@ void main() {
             c += texture(uTex, vUV + vec2(x, x) * uPx).rgb * 0.0625 + texture(uTex, vUV + vec2(x, -x) * uPx).rgb * 0.0625;
         }
         oCol = vec4(c * 0.92, 1.0);
+    } else if (uPass == 4) {
+        oCol = vec4(occlusion(), 1.0 / max(texture(uTex, vUV).a, 1e-4), 0.0, 1.0);
+    } else if (uPass == 5) { // tiefentreu weichzeichnen und auf das Bild multiplizieren
+        vec4 here = texture(uTex, vUV);
+        float z = 1.0 / max(here.a, 1e-4), sum = 0.0, all = 0.0;
+        for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+            vec2 s = texture(uBloom, vUV + vec2(x, y) * uPx * 2.0).rg;
+            float w = exp(-abs(s.g - z) * 14.0 / z) + 1e-4;
+            sum += s.r * w; all += w;
+        }
+        // Leuchtendes bleibt hell, im Plakat trägt die Linie schon die Tiefe
+        float ao = mix(sum / all, 1.0, smoothstep(0.9, 2.2, max(here.r, max(here.g, here.b))));
+        oCol = vec4(vec3(uStyle == 1 ? mix(1.0, ao, 0.55) : ao), 1.0);
+    } else if (uPass == 6) {
+        vec2 go = (uSunAt - vUV) / 28.0;
+        go *= min(1.0, 0.75 / max(length(go) * 28.0, 1e-4));
+        vec2 at = vUV + go * grain(gl_FragCoord.xy);
+        float sum = 0.0, keep = 1.0;
+        for (int i = 0; i < 28; i++, at += go) {
+            vec2 in01 = step(vec2(0.0), at) * step(at, vec2(1.0));
+            vec4 t = textureLod(uTex, at, 0.0);
+            float near = 1.0 - smoothstep(0.0, 0.42, length((at - uSunAt) * vec2(uProj.x / uProj.y, 1.0)));
+            sum += (t.a < 1e-6 ? 1.0 : 0.0) * near * in01.x * in01.y * keep;
+            keep *= 0.955;
+        }
+        float fall = 1.0 - smoothstep(0.1, 1.1, length((vUV - uSunAt) * vec2(uProj.x / uProj.y, 1.0)));
+        oCol = vec4(uRay * sum / 28.0 * fall * 0.55, 1.0);
     } else {
         vec2 d = vUV - vec2(0.5, 0.52);
         float r = dot(d, d);

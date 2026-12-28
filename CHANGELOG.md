@@ -1,5 +1,6 @@
 # Jetblade · Unveröffentlicht
 
+- Licht und Oberflächen sind neu: Schatten reichen 700 statt 105 Meter weit, Ecken und Auflagen dunkeln natürlich ab, die Sonne wirft Strahlen, Fahrbahn, Fels und Eis haben echte Struktur. Gezeichnet wird nur noch, was im Bild liegt. In der niedrigsten Grafikstufe bleiben Fernschatten, Abdunklung und Strahlen aus.
 - Alle zwölf Strecken haben eine neue Kulisse und je ein eigenes Wahrzeichen, zum Beispiel Leuchtturm, Riesenrad, Eisnadel mit Öhr oder Sturmauge. Dazu kommen neue Tore, Lichtmasten, Fahnen und ein sichtbarer Unterbau. Streckenverlauf und Fahrverhalten bleiben gleich, Rekorde und Geister gelten weiter.
 - Alle 30 Gleiter sind neu modelliert: geformte Kufen und Triebwerke statt Quadern, Lufteinlässe, Flügel mit Klappen, Plattenfugen, Kühlschlitze und Startnummern. Jede der sechs Grundformen hat fünf verschiedene Ausstattungen und Lackierungen. Am Fahrverhalten ändert sich nichts.
 - Der Tuning-Regler ist wieder eine echte Wahl. Beschleunigung bringt nach Start, Kurven und Treffern spürbar mehr, Höchsttempo etwas weniger. Die Mittelstellung fährt sich wie bisher. [#14](https://github.com/fl0wb0b/jetblade/issues/14)

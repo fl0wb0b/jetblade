@@ -16,7 +16,8 @@ pub struct GpuMesh {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     ibo: glow::Buffer,
-    n: i32,
+    /// Räumliche Kacheln: untere und obere Ecke, erster Index, Anzahl.
+    parts: Vec<(Vec3, Vec3, i32, i32)>,
 }
 
 struct Target {
@@ -28,6 +29,8 @@ struct Target {
     ms_d: glow::Renderbuffer,
     hdr: (glow::Framebuffer, Tex),
     bloom: Vec<(glow::Framebuffer, Tex, i32, i32)>,
+    /// Umgebungsverdeckung in halber Auflösung.
+    ao: (glow::Framebuffer, Tex, i32, i32),
 }
 
 pub struct ShipDraw {
@@ -85,6 +88,8 @@ pub struct Renderer {
     skies: Vec<Tex>,
     tex: [[Tex; 4]; 4],
     shadow: (glow::Framebuffer, Tex),
+    /// Fernschatten der stehenden Welt, je Ansicht mit dem Ort, für den er gilt.
+    far: Vec<(glow::Framebuffer, Tex, Option<(Vec3, Mat4)>)>,
     ships: Vec<GpuMesh>,
     pub world: Option<(GpuMesh, Look)>,
     room: (GpuMesh, Look),
@@ -93,6 +98,40 @@ pub struct Renderer {
 }
 
 const SHADOW: i32 = 2048;
+/// Halbe Kantenlänge des Fernschattens und wie weit die Ansicht wandern darf, bis er neu entsteht.
+const FAR_SPAN: f32 = 700.0;
+const FAR_MOVE: f32 = 90.0;
+
+/// Sortiert die Dreiecke in Kacheln, damit nur Sichtbares gezeichnet wird.
+fn chunk(m: &Mesh) -> (Vec<u32>, Vec<(Vec3, Vec3, i32, i32)>) {
+    let at = |i: u32| Vec3::from(m.v[i as usize].p);
+    let mut cells = std::collections::BTreeMap::<(bool, i32, i32), Vec<u32>>::new();
+    for t in m.i.chunks_exact(3) {
+        let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+        let mid = (a + b + c) / 3.0;
+        // Große Bodenstücke in groben Kacheln, sonst zieht ein einzelnes Dreieck jede Kachel auf
+        let wide = (a.max(b).max(c) - a.min(b).min(c)).max_element() > 90.0;
+        let size = if wide { 2400.0 } else { 260.0 };
+        cells.entry((wide, (mid.x / size).floor() as i32, (mid.z / size).floor() as i32)).or_default().extend(t);
+    }
+    let mut order = Vec::with_capacity(m.i.len());
+    let parts = cells.into_values().map(|c| {
+        let (lo, hi) = c.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), &i| (lo.min(at(i)), hi.max(at(i))));
+        let first = order.len() as i32;
+        order.extend(&c);
+        (lo, hi, first, c.len() as i32)
+    }).collect();
+    (order, parts)
+}
+
+/// Liegt der Quader ganz oder teilweise im Sichtkörper der Matrix?
+fn visible(vp: &Mat4, lo: Vec3, hi: Vec3) -> bool {
+    let w = vp.row(3);
+    [w + vp.row(0), w - vp.row(0), w + vp.row(1), w - vp.row(1), w + vp.row(2), w - vp.row(2)].iter().all(|p| {
+        let n = p.truncate();
+        n.dot(Vec3::select(n.cmpge(Vec3::ZERO), hi, lo)) + p.w >= 0.0
+    })
+}
 
 fn look_to(eye: Vec3, dir: Vec3, up: Vec3) -> Mat4 {
     let f = dir.normalize();
@@ -161,18 +200,19 @@ unsafe fn upload(gl: &glow::Context, m: &Mesh) -> GpuMesh {
         let vao = gl.create_vertex_array().unwrap();
         let vbo = gl.create_buffer().unwrap();
         let ibo = gl.create_buffer().unwrap();
+        let (order, parts) = chunk(m);
         gl.bind_vertex_array(Some(vao));
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&m.v), glow::STATIC_DRAW);
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ibo));
-        gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, bytes(&m.i), glow::STATIC_DRAW);
+        gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, bytes(&order), glow::STATIC_DRAW);
         let st = std::mem::size_of::<Vert>() as i32;
         for (i, (n, o)) in [(3, 0), (3, 12), (2, 24), (3, 32), (1, 44)].into_iter().enumerate() {
             gl.enable_vertex_attrib_array(i as u32);
             gl.vertex_attrib_pointer_f32(i as u32, n, glow::FLOAT, false, st, o);
         }
         gl.bind_vertex_array(None);
-        GpuMesh { vao, vbo, ibo, n: m.i.len() as i32 }
+        GpuMesh { vao, vbo, ibo, parts }
     }
 }
 
@@ -212,6 +252,24 @@ unsafe fn color_target(gl: &glow::Context, w: i32, h: i32) -> (glow::Framebuffer
     }
 }
 
+unsafe fn shadow_target(gl: &glow::Context) -> (glow::Framebuffer, Tex) {
+    unsafe {
+        let st = gl.create_texture().unwrap();
+        gl.bind_texture(glow::TEXTURE_2D, Some(st));
+        gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::DEPTH_COMPONENT24 as i32, SHADOW, SHADOW, 0, glow::DEPTH_COMPONENT, glow::UNSIGNED_INT, glow::PixelUnpackData::Slice(None));
+        for (k, v) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE), (glow::TEXTURE_COMPARE_MODE, glow::COMPARE_REF_TO_TEXTURE), (glow::TEXTURE_COMPARE_FUNC, glow::LEQUAL)] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+        }
+        let sf = gl.create_framebuffer().unwrap();
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(sf));
+        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::DEPTH_ATTACHMENT, glow::TEXTURE_2D, Some(st), 0);
+        gl.draw_buffers(&[glow::NONE]);
+        gl.read_buffer(glow::NONE);
+        (sf, st)
+    }
+}
+
 impl Target {
     unsafe fn new(gl: &glow::Context, w: i32, h: i32, samples: i32) -> Target {
         unsafe {
@@ -234,7 +292,9 @@ impl Target {
                 bw /= 2;
                 bh /= 2;
             }
-            Target { w, h, samples, ms, ms_c, ms_d, hdr, bloom }
+            let (aw, ah) = ((w / 2).max(2), (h / 2).max(2));
+            let (f, t) = color_target(gl, aw, ah);
+            Target { w, h, samples, ms, ms_c, ms_d, hdr, bloom, ao: (f, t, aw, ah) }
         }
     }
     unsafe fn drop(self, gl: &glow::Context) {
@@ -244,7 +304,7 @@ impl Target {
             gl.delete_renderbuffer(self.ms_d);
             gl.delete_framebuffer(self.hdr.0);
             gl.delete_texture(self.hdr.1);
-            for b in self.bloom {
+            for b in self.bloom.into_iter().chain([self.ao]) {
                 gl.delete_framebuffer(b.0);
                 gl.delete_texture(b.1);
             }
@@ -313,18 +373,7 @@ impl Renderer {
                     picture(gl, include_bytes!("../assets/tex/deck.png"), false),
                 ],
             ];
-            let st = gl.create_texture().unwrap();
-            gl.bind_texture(glow::TEXTURE_2D, Some(st));
-            gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::DEPTH_COMPONENT24 as i32, SHADOW, SHADOW, 0, glow::DEPTH_COMPONENT, glow::UNSIGNED_INT, glow::PixelUnpackData::Slice(None));
-            for (k, v) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE), (glow::TEXTURE_COMPARE_MODE, glow::COMPARE_REF_TO_TEXTURE), (glow::TEXTURE_COMPARE_FUNC, glow::LEQUAL)] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
-            }
-            let sf = gl.create_framebuffer().unwrap();
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(sf));
-            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::DEPTH_ATTACHMENT, glow::TEXTURE_2D, Some(st), 0);
-            gl.draw_buffers(&[glow::NONE]);
-            gl.read_buffer(glow::NONE);
+            let (sf, st) = shadow_target(gl);
 
             let ships = craft::CRAFTS.iter().map(|c| upload(gl, &craft::build(c).mesh)).collect();
             let r = crate::world::showroom();
@@ -340,11 +389,14 @@ impl Renderer {
             let empty = gl.create_vertex_array().unwrap();
             gl.bind_vertex_array(None);
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            Renderer { lit, depth, sky, add, post, empty, skies, tex, shadow: (sf, st), ships, world: None, room, stream: (sv, sb), targets: vec![] }
+            Renderer { lit, depth, sky, add, post, empty, skies, tex, shadow: (sf, st), far: vec![], ships, world: None, room, stream: (sv, sb), targets: vec![] }
         }
     }
 
     pub fn clear_world(&mut self, gl: &glow::Context) {
+        for f in &mut self.far {
+            f.2 = None;
+        }
         unsafe {
             if let Some((m, _)) = self.world.take() {
                 gl.delete_vertex_array(m.vao);
@@ -378,10 +430,24 @@ impl Renderer {
         }
     }
 
-    unsafe fn draw(gl: &glow::Context, m: &GpuMesh) {
+    /// Zeichnet die Kacheln im Sichtkörper von `mvp`, benachbarte in einem Aufruf.
+    unsafe fn draw(gl: &glow::Context, m: &GpuMesh, mvp: &Mat4) {
         unsafe {
             gl.bind_vertex_array(Some(m.vao));
-            gl.draw_elements(glow::TRIANGLES, m.n, glow::UNSIGNED_INT, 0);
+            let mut run = (0, 0);
+            for (_, _, first, n) in m.parts.iter().filter(|p| visible(mvp, p.0, p.1)) {
+                if run.0 + run.1 == *first {
+                    run.1 += n;
+                } else {
+                    if run.1 > 0 {
+                        gl.draw_elements(glow::TRIANGLES, run.1, glow::UNSIGNED_INT, run.0 * 4);
+                    }
+                    run = (*first, *n);
+                }
+            }
+            if run.1 > 0 {
+                gl.draw_elements(glow::TRIANGLES, run.1, glow::UNSIGNED_INT, run.0 * 4);
+            }
         }
     }
 
@@ -416,6 +482,10 @@ impl Renderer {
                     self.targets.push(t);
                 }
             }
+            while self.far.len() <= idx {
+                let (f, t) = shadow_target(gl);
+                self.far.push((f, t, None));
+            }
             let t = &self.targets[idx];
             let (mesh, look) = match (&self.world, s.showroom) {
                 (Some(w), false) => (&w.0, w.1),
@@ -444,7 +514,7 @@ impl Renderer {
             gl.use_program(Some(self.depth.p));
             self.depth.m(gl, "uVP", sm);
             self.depth.m(gl, "uModel", Mat4::IDENTITY);
-            Self::draw(gl, mesh);
+            Self::draw(gl, mesh, &sm);
             // Im Hangar besitzt jede Kamera ein eigenes Modell samt Schatten und Licht.
             let ships = s
                 .ships
@@ -457,7 +527,22 @@ impl Renderer {
                     continue;
                 }
                 self.depth.m(gl, "uModel", sh.model);
-                Self::draw(gl, &self.ships[sh.craft]);
+                Self::draw(gl, &self.ships[sh.craft], &(sm * sh.model));
+            }
+            // Fernschatten: nur die stehende Welt, deshalb reicht ein neues Bild alle FAR_MOVE Meter
+            let distant = !s.showroom && s.quality > 0;
+            if distant {
+                let c = v.focus + v.fwd * (FAR_SPAN * 0.55);
+                if self.far[idx].2.is_none_or(|(at, _)| at.distance(c) > FAR_MOVE) {
+                    let q = light.transform_point3(c);
+                    let m = ortho(q.x - FAR_SPAN, q.x + FAR_SPAN, q.y - FAR_SPAN, q.y + FAR_SPAN, -q.z - 1800.0, -q.z + 1800.0) * light;
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.far[idx].0));
+                    gl.clear(glow::DEPTH_BUFFER_BIT);
+                    self.depth.m(gl, "uVP", m);
+                    self.depth.m(gl, "uModel", Mat4::IDENTITY);
+                    Self::draw(gl, mesh, &m);
+                    self.far[idx].2 = Some((c, m));
+                }
             }
             gl.disable(glow::POLYGON_OFFSET_FILL);
 
@@ -470,7 +555,7 @@ impl Renderer {
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             gl.use_program(Some(self.lit.p));
             self.sky_uniforms(gl, &self.lit, &look, s, v.cam);
-            for (i, (n, tex)) in [("uRock", self.tex[s.style.min(3)][0]), ("uHull", self.tex[s.style.min(3)][1]), ("uFacade", self.tex[s.style.min(3)][2]), ("uDeck", self.tex[s.style.min(3)][3]), ("uShadow", self.shadow.1)].into_iter().enumerate() {
+            for (i, (n, tex)) in [("uRock", self.tex[s.style.min(3)][0]), ("uHull", self.tex[s.style.min(3)][1]), ("uFacade", self.tex[s.style.min(3)][2]), ("uDeck", self.tex[s.style.min(3)][3]), ("uShadow", self.shadow.1), ("uFarShadow", self.far[idx].1)].into_iter().enumerate() {
                 gl.active_texture(glow::TEXTURE1 + i as u32);
                 gl.bind_texture(glow::TEXTURE_2D, Some(tex));
                 self.lit.i(gl, n, i as i32 + 1);
@@ -478,6 +563,8 @@ impl Renderer {
             self.lit.m(gl, "uVP", vp);
             self.lit.m(gl, "uModel", Mat4::IDENTITY);
             self.lit.m(gl, "uShadowM", sm);
+            self.lit.m(gl, "uFarM", self.far[idx].2.map_or(Mat4::IDENTITY, |f| f.1));
+            self.lit.i(gl, "uFar", distant as i32);
             self.lit.v3(gl, "uAccA", look.acc_a);
             self.lit.v3(gl, "uAccB", look.acc_b);
             self.lit.f(gl, "uFog", if s.showroom { 0.012 } else { look.fog });
@@ -502,14 +589,14 @@ impl Renderer {
             }
             gl.uniform_4_f32_slice(self.lit.u.get("uGlowP"), &gp);
             gl.uniform_3_f32_slice(self.lit.u.get("uGlowC"), &gc);
-            Self::draw(gl, mesh);
+            Self::draw(gl, mesh, &vp);
             for (i, sh) in ships {
                 if !sh.visible || v.skip == Some(i) {
                     continue;
                 }
                 self.lit.m(gl, "uModel", sh.model);
                 self.lit.f(gl, "uHurt", sh.hurt);
-                Self::draw(gl, &self.ships[sh.craft]);
+                Self::draw(gl, &self.ships[sh.craft], &(vp * sh.model));
             }
             // Himmel
             gl.use_program(Some(self.sky.p));
@@ -518,6 +605,41 @@ impl Renderer {
             gl.bind_vertex_array(Some(self.empty));
             gl.depth_mask(false);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            // Umgebungsverdeckung aus der Tiefe, vor den Leuchteffekten, damit sie diese nicht dämpft
+            let resolve = || {
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.ms));
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(t.hdr.0));
+                gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            };
+            if s.quality > 0 {
+                resolve();
+                gl.disable(glow::DEPTH_TEST);
+                gl.use_program(Some(self.post.p));
+                self.post.i(gl, "uTex", 0);
+                self.post.i(gl, "uBloom", 1);
+                self.post.i(gl, "uStyle", s.style as i32);
+                let half = (v.fov.to_radians() * 0.5).tan();
+                gl.uniform_2_f32(self.post.u.get("uProj"), half * w as f32 / h as f32, half);
+                gl.uniform_2_f32(self.post.u.get("uPx"), 1.0 / w as f32, 1.0 / h as f32);
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(t.hdr.1));
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.ao.0));
+                gl.viewport(0, 0, t.ao.2, t.ao.3);
+                self.post.i(gl, "uSteps", if s.quality == 1 { 7 } else { 14 });
+                self.post.i(gl, "uPass", 4);
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                gl.active_texture(glow::TEXTURE1);
+                gl.bind_texture(glow::TEXTURE_2D, Some(t.ao.1));
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.ms));
+                gl.viewport(0, 0, w, h);
+                gl.enable(glow::BLEND);
+                gl.blend_equation(glow::FUNC_ADD);
+                gl.blend_func_separate(glow::DST_COLOR, glow::ZERO, glow::ZERO, glow::ONE);
+                self.post.i(gl, "uPass", 5);
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                gl.disable(glow::BLEND);
+                gl.enable(glow::DEPTH_TEST);
+            }
             // Leuchteffekte
             if let Some(sparks) = s.sparks.get(idx).filter(|x| !x.is_empty()) {
                 gl.enable(glow::BLEND);
@@ -535,9 +657,7 @@ impl Renderer {
             gl.disable(glow::DEPTH_TEST);
 
             // Zusammenführen und Leuchten
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.ms));
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(t.hdr.0));
-            gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            resolve();
             gl.use_program(Some(self.post.p));
             gl.bind_vertex_array(Some(self.empty));
             gl.active_texture(glow::TEXTURE0);
@@ -556,6 +676,18 @@ impl Renderer {
             gl.enable(glow::BLEND);
             gl.blend_equation(glow::FUNC_ADD);
             gl.blend_func(glow::ONE, glow::ONE);
+            // Sonnenstrahlen in die zweite Leuchtstufe, das Hochrechnen macht sie weich
+            let sun = vp * look.sun.extend(0.0);
+            if s.quality > 0 && !s.showroom && sun.w > 0.05 {
+                let b = &t.bloom[1];
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(b.0));
+                gl.viewport(0, 0, b.2, b.3);
+                gl.bind_texture(glow::TEXTURE_2D, Some(t.hdr.1));
+                gl.uniform_2_f32(self.post.u.get("uSunAt"), sun.x / sun.w * 0.5 + 0.5, sun.y / sun.w * 0.5 + 0.5);
+                self.post.v3(gl, "uRay", look.sun_col * crate::track::smooth(0.05, 0.5, sun.w));
+                self.post.i(gl, "uPass", 6);
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            }
             self.post.i(gl, "uPass", 2);
             for i in (0..t.bloom.len() - 1).rev() {
                 let (small, big) = (&t.bloom[i + 1], &t.bloom[i]);
@@ -584,5 +716,40 @@ impl Renderer {
             self.post.f(gl, "uWarn", v.warn);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunks_keep_every_triangle_and_culling_never_drops_a_visible_one() {
+        let tr = crate::track::track(1);
+        let m = crate::world::build(&tr).solid;
+        let (order, parts) = chunk(&m);
+        let sorted = |v: &[u32]| {
+            let mut t: Vec<[u32; 3]> = v.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+            t.sort_unstable();
+            t
+        };
+        assert_eq!(sorted(&order), sorted(&m.i));
+        let mut drawn = 0;
+        for q in 0..8 {
+            let a = tr.at(tr.len * q as f32 / 8.0);
+            let vp = persp(1.1, 16.0 / 9.0, 0.6, 16_000.0) * look_to(a.pos + a.u * 6.0, a.t, a.u);
+            for (lo, hi, first, n) in &parts {
+                if visible(&vp, *lo, *hi) {
+                    drawn += *n as usize;
+                    continue;
+                }
+                for &i in &order[*first as usize..(first + n) as usize] {
+                    let p = vp * Vec3::from(m.v[i as usize].p).extend(1.0);
+                    assert!(p.x.abs() > p.w || p.y.abs() > p.w || p.z.abs() > p.w, "sichtbare Ecke verworfen");
+                }
+            }
+        }
+        // Sonst lohnt der Aufwand nicht
+        assert!(drawn / 8 < m.i.len() * 6 / 10, "{} von {}", drawn / 8, m.i.len());
     }
 }
