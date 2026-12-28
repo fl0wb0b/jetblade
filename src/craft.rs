@@ -241,6 +241,12 @@ crafts![
 ];
 
 impl Craft {
+    /// Antrieb bei Vollgas ohne Boost, Felder und Windschatten: Zieltempo in m/s und Beschleunigung.
+    /// Tuning 0 zieht nach jedem Tempoverlust am schnellsten hoch, 1 hat das höchste Zieltempo.
+    pub fn drive(&self, tune: f32) -> [f32; 2] {
+        let mass = self.weight as f32 - 1300.0;
+        [255.0 + 20.0 * tune - 0.002 * mass, 0.69 - 0.40 * tune - 0.00006 * mass]
+    }
     pub fn grade(v: f32) -> &'static str {
         ["E", "D", "C", "B", "A"][((v * 5.0) as usize).min(4)]
     }

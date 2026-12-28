@@ -555,8 +555,7 @@ impl Race {
         // --- Antrieb
         let boosting = sh.boost_t > 0.0;
         let padded = sh.pad_t > 0.0;
-        let mut top = 252.0 + 26.0 * sh.tune - 0.004 * (c.weight as f32 - 1300.0) * 0.5;
-        let mut acc = 0.62 - 0.26 * sh.tune - 0.00006 * (c.weight as f32 - 1300.0);
+        let [mut top, mut acc] = c.drive(sh.tune);
         let kick = 58.0 + 32.0 * c.boost;
         if boosting {
             top += kick;
@@ -1145,6 +1144,45 @@ mod tests {
         }
         let worst = out.iter().flat_map(|o| o.0).map(|l| l.0).fold(9.0f32, f32::min);
         assert!(worst > -0.05, "tiefster Punkt {worst:.2} m unter der Bahn");
+    }
+
+    /// Der Tuning-Regler muss eine Wahl bleiben: Wer sauber fährt, gewinnt mit Tempo,
+    /// wer oft Tempo verliert, mit Beschleunigung.
+    #[test]
+    fn tuning_is_a_real_choice() {
+        let times = |losses: usize| -> [f32; 2] {
+            let out = each_track(|i| {
+                let tr = Arc::new(track::track(i));
+                let mut sum = [0.0; 2];
+                for craft in [1, 8, 19, 29] {
+                    let t = [0.0, 1.0].map(|tune| {
+                        let mut r = Race::new(tr.clone(), Mode::Time, 3, 1, &[Entry { craft, human: Some(0), tune, skill: 0.6 }], 9);
+                        r.time = 0.0;
+                        let mut hit = 1;
+                        while r.time < 240.0 && r.ships[0].active() && r.ships[0].finish.is_none() {
+                            r.step(&[Input::default(); 2], true);
+                            r.events.clear();
+                            // Tempoverluste gleichmäßig über das Rennen, wie nach Bande oder Rempler
+                            let done = r.ships[0].progress(tr.len) / tr.len - 1.0;
+                            if hit <= losses && done > 3.0 * hit as f32 / (losses + 1) as f32 {
+                                r.ships[0].vs *= 0.7;
+                                hit += 1;
+                            }
+                        }
+                        r.ships[0].finish
+                    });
+                    if let [Some(a), Some(b)] = t {
+                        sum = [sum[0] + a, sum[1] + b];
+                    }
+                }
+                sum
+            });
+            out.iter().fold([0.0; 2], |a, b| [a[0] + b[0], a[1] + b[1]])
+        };
+        let (clean, rough) = (times(0), times(18));
+        println!("Beschleunigung / Tempo sauber {clean:.0?}, mit Verlusten {rough:.0?}");
+        assert!(clean[1] < clean[0], "{clean:?}");
+        assert!(rough[0] < rough[1], "{rough:?}");
     }
 
     /// Driften und Fliegen müssen sich lohnen.
