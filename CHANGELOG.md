@@ -2,6 +2,12 @@
 
 - **Mehrspieler:** Lobby für bis zu acht Spieler, Beitritt per IP-Adresse im eigenen Netz oder übers Internet, ohne Server und Konto. Der Host hat keinen Vorteil bei der Eingabe, Abweichungen werden laufend korrigiert. Bei Verbindungsabbruch übernimmt die KI. [#12](https://github.com/fl0wb0b/jetblade/issues/12)
 - Adressen lassen sich aus der Zwischenablage einfügen und kopieren.
+- Die KI fährt menschlicher. Sie sucht sich freie Spuren, hält in Kurven Abstand zur Bande, nutzt Windschatten und zündet den Boost auf freier Gerade. Dafür hat jeder Fahrer gute und schlechte Phasen und macht Fehler, auf Novize öfter, auf Meister selten. Das Tempo des Feldes bleibt je Stufe gleich.
+- Effekte sind neu gebaut: Flammen mit Struktur, Druckwelle beim Boost, Funkenregen und Rauch bei Bande und Rempler, Explosionen mit Feuerball und Lichtblitz, Rauchfahne bei wenig Energie. Schnee, Sand, Regen und Glut ziehen am Fahrer vorbei, im Gewitter schlagen Blitze ein. Die Einstellungen für Tempo, Spuren und Kollisionen und die Bewegungsreduktion gelten weiter.
+- Startampel mit fünf Lampen am Tor, am Startfeld und in der Anzeige. Sie schließt von außen nach innen und springt zum Start auf Grün.
+- Anzeigen im Rennen: Energie mit Marken je Boost, Vorder- und Hintermann mit Abstand, Pfeil beim Platzwechsel, ansteigende Tempoleiste, Warnpfeile für Gegner dicht im Rücken. Gleiter direkt vor der Kamera werden durchscheinend.
+- Licht und Oberflächen sind neu: Schatten reichen 700 statt 105 Meter weit, Ecken und Auflagen dunkeln natürlich ab, die Sonne wirft Strahlen, Fahrbahn, Fels und Eis haben echte Struktur. Gezeichnet wird nur noch, was im Bild liegt. In der niedrigsten Grafikstufe bleiben Fernschatten, Abdunklung und Strahlen aus.
+- Alle zwölf Strecken haben eine neue Kulisse und je ein eigenes Wahrzeichen, zum Beispiel Leuchtturm, Riesenrad, Eisnadel mit Öhr oder Sturmauge. Dazu kommen neue Tore, Lichtmasten, Fahnen und ein sichtbarer Unterbau. Streckenverlauf und Fahrverhalten bleiben gleich, Rekorde und Geister gelten weiter.
 - Alle 30 Gleiter sind neu modelliert: geformte Kufen und Triebwerke statt Quadern, Lufteinlässe, Flügel mit Klappen, Plattenfugen, Kühlschlitze und Startnummern. Jede der sechs Grundformen hat fünf verschiedene Ausstattungen und Lackierungen. Am Fahrverhalten ändert sich nichts.
 - Der Tuning-Regler ist wieder eine echte Wahl. Beschleunigung bringt nach Start, Kurven und Treffern spürbar mehr, Höchsttempo etwas weniger. Die Mittelstellung fährt sich wie bisher. [#14](https://github.com/fl0wb0b/jetblade/issues/14)
 

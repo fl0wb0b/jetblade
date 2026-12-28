@@ -3,28 +3,47 @@ in vec2 vUV;
 flat in float vM;
 out vec4 oCol;
 uniform sampler2D uRock, uHull, uFacade, uDeck;
-uniform sampler2DShadow uShadow;
-uniform mat4 uShadowM;
+uniform sampler2DShadow uShadow, uFarShadow;
+uniform mat4 uShadowM, uFarM;
+uniform int uFar, uVeil;
 uniform vec3 uAccA, uAccB;
 uniform float uFog, uLamps, uGlowGain, uHurt;
 uniform vec4 uGlowP[8];
 uniform vec3 uGlowC[8];
 
-float shadow(vec3 n) {
-    vec4 q = uShadowM * vec4(vW + n * 0.12, 1.0);
-    vec3 p = q.xyz * 0.5 + 0.5;
+// Schatten der stehenden Welt weit um die Ansicht, grober aufgelöst
+float farShadow(vec3 n) {
+    if (uFar == 0) return 1.0;
+    vec3 p = (uFarM * vec4(vW + n * 1.1 + uSun * 0.8, 1.0)).xyz * 0.5 + 0.5;
     vec2 e = abs(p.xy - 0.5);
     float edge = max(e.x, e.y);
     if (edge > 0.5 || p.z > 1.0) return 1.0;
     float s = 0.0;
     for (int x = -1; x <= 1; x++)
-        for (int y = -1; y <= 1; y++) s += texture(uShadow, vec3(p.xy + vec2(x, y) / 2048.0, p.z - 0.0007));
+        for (int y = -1; y <= 1; y++) s += texture(uFarShadow, vec3(p.xy + vec2(x, y) * 0.8 / 2048.0, p.z - 0.0003));
     return mix(s / 9.0, 1.0, smoothstep(0.4, 0.5, edge));
+}
+float shadow(vec3 n) {
+    vec4 q = uShadowM * vec4(vW + n * 0.12, 1.0);
+    vec3 p = q.xyz * 0.5 + 0.5;
+    vec2 e = abs(p.xy - 0.5);
+    float edge = max(e.x, e.y);
+    if (edge > 0.5 || p.z > 1.0) return farShadow(n);
+    float s = 0.0;
+    for (int x = -1; x <= 1; x++)
+        for (int y = -1; y <= 1; y++) s += texture(uShadow, vec3(p.xy + vec2(x, y) / 2048.0, p.z - 0.0007));
+    return edge < 0.4 ? s / 9.0 : mix(s / 9.0, farShadow(n), smoothstep(0.4, 0.5, edge));
 }
 vec3 tri(sampler2D t, vec3 p, vec3 n, float s) {
     vec3 w = pow(abs(n), vec3(4.0));
     w /= w.x + w.y + w.z;
     return texture(t, p.zy * s).rgb * w.x + texture(t, p.xz * s).rgb * w.y + texture(t, p.xy * s).rgb * w.z;
+}
+// Gesteinsschichten: breite Bänke, darin dünne Lagen, leicht verworfen
+float strata(vec3 p) {
+    float y = p.y + 5.0 * vnoise(p.xz * 0.018) + 0.8 * vnoise(p.xz * 0.15);
+    float bank = vnoise(vec2(y * 0.085, 3.7)), thin = vnoise(vec2(y * 0.75, 9.1));
+    return mix(0.62, 1.22, smoothstep(0.25, 0.75, bank)) * (0.86 + 0.28 * thin);
 }
 float band(float x, float c, float w) { float f = fwidth(x) + 1e-4; return 1.0 - smoothstep(w, w + f, abs(x - c)); }
 
@@ -32,6 +51,8 @@ void main() {
     int m = int(vM + 0.5);
     vec3 n = normalize(vN), v = normalize(uCam - vW);
     float dist = length(uCam - vW);
+    // Gleiter direkt vor der Kamera werden gerastert durchsichtig, damit die Bahn sichtbar bleibt
+    if (uVeil == 1 && smoothstep(3.0, 7.0, dist) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
     if (m != 6 && m != 10 && dot(n, v) < 0.0 && m != 4) n = -n;
     vec3 alb = max(vC, vec3(0.0)), emi = vec3(0.0);
     float rough = 0.5, metal = 0.0, coat = 0.0, sss = 0.0;
@@ -58,9 +79,15 @@ void main() {
         if (uStyle < 2) t2 = vec3(0.5);
         alb *= t * (0.5 + t2) * 2.1;
         rough = 0.85;
-        if (uKind == 2.0) { rough = 0.18; coat = uStyle == 3 ? 0.9 : 0.25; sss = 0.35; alb = mix(alb, vec3(0.85, 0.93, 1.0), smoothstep(0.35, 0.8, n.y)); }
+        if (uKind == 2.0) {
+            float inside = pow(max(dot(n, v), 0.0), 1.5), vein = smoothstep(0.55, 0.75, vnoise(vec2(vW.y * 0.09, vW.x * 0.12 + vW.z * 0.1)));
+            rough = 0.16; coat = uStyle == 3 ? 1.0 : 0.6; sss = 0.22;
+            alb = mix(vec3(0.40, 0.68, 0.82), alb * vec3(0.22, 0.52, 0.85), 0.3 + 0.6 * inside) * (1.0 - 0.35 * vein);
+            alb = mix(alb, vec3(0.80, 0.90, 1.0), smoothstep(0.45, 0.9, n.y));
+            emi = vec3(0.10, 0.42, 0.52) * pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.35;
+        }
         else if (uKind == 0.0) alb = mix(alb, vec3(0.42, 0.46, 0.2), smoothstep(0.6, 0.9, n.y) * 0.75);
-        else if (uKind == 3.0) alb *= 0.75 + 0.45 * sin(vW.y * 0.32 + 2.0 * vnoise(vW.xz * 0.02));
+        else if (uKind == 3.0) alb *= strata(vW);
     } else if (m == 5) {
         vec2 q = abs(n.x) > abs(n.z) ? vec2(vW.z, vW.y) : vec2(vW.x, vW.y);
         vec3 t = abs(n.y) > 0.5 ? vec3(0.06) : texture(uFacade, vec2(q.x, -q.y) / 46.0).rgb;
@@ -70,6 +97,7 @@ void main() {
         alb = mix(wall, vec3(0.05, 0.07, 0.08), lit);
         emi = lit * vec3(1.0, 0.68, 0.36) * uLamps * (0.35 + 0.9 * id);
         rough = mix(0.6, 0.12, lit); coat = 0.5 * lit + 0.15;
+        alb *= mix(0.6, 1.0, smoothstep(-6.0, 55.0, vW.y));
     } else if (m == 6) {
         float s = smoothstep(0.55, 0.86, n.y);
         vec3 r = tri(uRock, vW, n, 0.012) * (0.5 + (uStyle < 2 ? vec3(0.45) : tri(uRock, vW, n, 0.07)));
@@ -78,8 +106,7 @@ void main() {
         if (uKind == 2.0) { alb = mix(r * vec3(0.75, 0.9, 1.15), vec3(0.86, 0.92, 1.0) * (0.85 + 0.2 * f), s); rough = mix(0.7, 0.45, s); }
         else if (uKind == 3.0) {
             float ripple = sin(vW.x * 0.35 + vW.z * 0.2 + f * 22.0) * 0.06;
-            vec3 strata = r * vC * 2.6 * (0.8 + 0.4 * sin(vW.y * 0.24 + f * 5.0));
-            alb = mix(strata, vec3(0.80, 0.45, 0.23) * (0.8 + 0.4 * f + ripple), s);
+            alb = mix(r * vC * 2.6 * strata(vW), vec3(0.80, 0.45, 0.23) * (0.8 + 0.4 * f + ripple), s);
         } else if (uKind == 1.0 || uKind == 6.0) {
             vec3 sand = vec3(0.86, 0.74, 0.54), green = vec3(0.16, 0.38, 0.17) * (0.6 + f);
             alb = mix(r, mix(sand, green, smoothstep(5.0, 16.0, vW.y + f * 8.0)), s);
@@ -130,7 +157,17 @@ void main() {
                 coat = 0.0; rough = 0.85;
                 if (uStyle == 0) {
                     vec3 base = uKind == 0.0 ? vec3(0.30, 0.33, 0.42) : uKind == 1.0 ? vec3(0.36, 0.41, 0.50) : uKind == 2.0 ? vec3(0.27, 0.36, 0.52) : uKind == 3.0 ? vec3(0.42, 0.37, 0.36) : uKind == 4.0 ? vec3(0.20, 0.24, 0.36) : uKind == 6.0 ? vec3(0.42, 0.46, 0.54) : vec3(0.27, 0.32, 0.36);
-                    alb = base * (0.55 + 0.9 * texture(uDeck, vec2(x, s) / 24.0).g) * (0.84 + 0.22 * seg);
+                    // Verlegte Platten mit eigener Tönung, Fugen, Schleifspuren in Fahrtrichtung
+                    float lane = floor(x / (hw * 0.34) + 0.5), row = (s + 6.0 * mod(lane, 2.0)) / 12.0;
+                    float tone = hash21(vec2(lane + 40.0, floor(row)) + 0.5);
+                    float wide = fwidth(s), near = 1.0 - smoothstep(0.06, 0.7, wide);
+                    float gap = max(band(fract(row) * 12.0, 6.0, 0.045), band(abs(fract(x / (hw * 0.34)) - 0.5) * hw * 0.34, 0.0, 0.035)) * (1.0 - smoothstep(0.1, 0.9, wide));
+                    float wear = vnoise(vec2(x * 1.3, s * 0.035)) * vnoise(vec2(x * 5.0, s * 0.09) + 7.0);
+                    float grit = mix(0.5, vnoise(vec2(x, s) * 9.0) * 0.6 + vnoise(vec2(x, s) * 31.0) * 0.4, near);
+                    alb = base * (0.55 + 0.9 * texture(uDeck, vec2(x, s) / 24.0).g) * (0.88 + 0.14 * seg);
+                    alb *= (0.90 + 0.17 * tone) * (0.86 + 0.28 * grit) * (1.0 - 0.42 * smoothstep(0.18, 0.55, wear)) * (1.0 - 0.62 * gap);
+                    // Glatter Belag: spiegelt flach gesehen Himmel und Lichter
+                    rough = 0.42 + 0.3 * grit + 0.2 * gap; coat = 0.6 * (1.0 - 0.6 * gap);
                     alb = mix(alb, mix(lb * 0.55, vec3(0.85), 0.12), sh1 * 0.85);
                     alb = mix(alb, mix(vec3(0.88), la * 0.75, chk), cb);
                     alb = mix(alb, vec3(0.9), max(mid, arrow * 0.8));
@@ -149,6 +186,8 @@ void main() {
                     rough = 0.72;
                 }
                 emi = vC.z > 0.5 ? vec3(0.0) : ec * e * 2.6;
+                // Leuchtband der Bande spiegelt sich im Randstreifen
+                if (uStyle == 0) emi += uAccA * vC.z * open * exp((ax - hw) * 0.8) * (uKind == 4.0 ? 0.24 : 0.13);
                 if (abs(cl) > 0.6) emi += uAccA * 0.5 * band(fract(s / 48.0) * 48.0, 24.0, 0.22);
             }
             // Startfeld
@@ -258,7 +297,8 @@ void main() {
         vec3 d = uGlowP[i].xyz - vW;
         float q = dot(d, d);
         vec3 ld = d / sqrt(q + 0.01);
-        float att = uGlowP[i].w / (1.0 + q * 0.16) * (uStyle == 3 ? 1.0 : 0.35);
+        // Sättigung, sonst wird die Bahn unter mehreren Triebwerken weiß
+        float att = min(uGlowP[i].w / (1.0 + q * 0.16), 2.6) * (uStyle == 3 ? 1.0 : 0.6);
         if (m == 0 || m == 2) att *= 0.10;
         col += uGlowC[i] * att * (alb * max(dot(n, ld), 0.0) * 0.8 + pow(max(dot(r, ld), 0.0), mix(60.0, 6.0, rough)) * coat * 0.9);
     }

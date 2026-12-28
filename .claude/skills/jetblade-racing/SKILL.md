@@ -30,7 +30,8 @@ Werte im Fahrmodell sind billig zu ändern und schwer zu beurteilen. Deshalb: Zi
 | Schaden durch Rempler und Angriffe | `hurt` in `collide` | eigene Faktoren je nach Mensch oder KI und Stufe |
 | KI-Tempo je Stufe | `base` + `0.045 * skill` | nur KI |
 | Gummiband | `gap / 9000`, −5 bis +4,5 % | nur KI, nicht im Zeitfahren |
-| KI-Fahrweise | `think` | nur KI |
+| KI-Fahrweise: Spurwahl, Lenkung, Boost | `think`, Bausteine in `src/sim/ai.rs` | KI und Autopilot |
+| KI-Fehler und Tagesform | `slip_up` und `form` in `src/sim/ai.rs`, Wirkung aufs Tempo in `drive` | nur KI |
 | Werte je Gleiter | Tabelle `CRAFTS` in `src/craft.rs` | alle |
 
 Betrifft es einen Gleiter, dessen Zeile in `CRAFTS` ändern. Betrifft es eine ganze Klasse, die Formel.

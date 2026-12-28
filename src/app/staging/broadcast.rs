@@ -336,23 +336,32 @@ impl App {
                 a(BASE, 0.78 * fade),
             );
             if self.save.presentation.hybrid {
-                let center = mid - vec2(0., 77. * z);
+                // Gleiche Ampel wie am Starttor: schließt von außen nach innen
+                let center = mid - vec2(0., 104. * z);
                 graphics.skew(
-                    Rect::from_center_size(center, vec2(216., 38.) * z),
-                    a(BASE, 0.93 * fade),
+                    Rect::from_center_size(center, vec2(452., 78.) * z),
+                    a(BASE, 0.94 * fade),
                 );
-                for j in 0..3 {
-                    let on = go || j <= 3 - n;
+                graphics.skew(
+                    Rect::from_center_size(center + vec2(-6., 42.) * z, vec2(452., 5.) * z),
+                    a(if go { MINT } else { RED }, 0.95 * fade),
+                );
+                for (j, on) in start_lamps_lit(r.time).into_iter().enumerate() {
                     let color = if go { MINT } else { RED };
-                    let c = center + vec2((j - 1) as f32 * 58. * z, 0.);
+                    let c = center + vec2((j as f32 - 2.) * 80. * z, 0.);
                     if on {
-                        k.p.circle_filled(c, 17. * z, a(color, 0.25));
+                        for (size, glow) in [(44., 0.10), (35., 0.18), (30., 0.30)] {
+                            k.p.circle_filled(c, size * z, a(color, glow * fade));
+                        }
                     }
-                    k.p.circle_filled(c, 12. * z, if on { color } else { RAIL });
+                    k.p.circle_filled(c, 24. * z, a(if on { color } else { RAIL }, fade));
+                    if on {
+                        k.p.circle_filled(c - vec2(6., 7.) * z, 7. * z, a(PAPER, 0.6 * fade));
+                    }
                     k.p.circle_stroke(
                         c,
-                        12. * z,
-                        Stroke::new(1.5 * z, if on { PAPER } else { LINE }),
+                        24. * z,
+                        Stroke::new(2. * z, a(if on { PAPER } else { LINE }, fade)),
                     );
                 }
                 let span = (plate / 2. + 8.) * z;

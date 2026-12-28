@@ -5,7 +5,9 @@ use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
+mod ai;
 pub mod state;
+use ai::Mistake;
 
 pub const DT: f32 = 1.0 / 120.0;
 /// Bei gewöhnlichen Bildaussetzern aufholen, bei langen Hängern begrenzen.
@@ -415,7 +417,8 @@ impl Race {
         let crowd = self.ships.iter().enumerate().filter(|(j, o)| *j != i && o.active() && tr.delta(me.s, o.s).abs() < 6.5 && (o.x - me.x).abs() < 5.5).count();
         let wild = me.seek + 0.12 * self.level as f32;
         let spin = crowd >= if wild > 0.8 { 1 } else { 2 } && me.cool <= 0.0 && me.energy > 35.0;
-        want = (want + block * 7.0).clamp(-narrow.max(1.0), narrow.max(1.0));
+        // ein Meter Abstand zur Bande, sonst wird jeder Rempler ein Schrammer
+        want = self.free_line(i, want, (narrow - 1.0).max(1.0));
         // Weg um die Insel wählen und dabei bleiben
         for d in [0.0f32, 0.3, 0.6, 0.9, 1.2] {
             let a = tr.at(me.s + v * d);
@@ -433,13 +436,17 @@ impl Race {
         if closed {
             want = me.lane * here.half * 0.5 + block * 7.0;
         }
-        let a = tr.at(me.s + v * 0.06);
-        let (_, _, rr) = cross(a.k, me.x);
-        let kg = a.kv.dot(a.r * rr.0 + a.u * rr.1);
-        let ang = ((want - me.x) / (v * 0.42)).clamp(-0.3, 0.3);
-        let drift = me.vx / v;
-        let steer = (ang - me.yaw * 0.55 - drift * 0.45) * 5.5 + kg * me.vs / turn_rate(me.vs);
-        let sharp = (kg * me.vs / turn_rate(me.vs)).abs();
+        // Menschlich fahren: gute und schlechte Phasen, ab und zu ein Fehler
+        let slip = self.slip_up(i);
+        if let Some(Mistake::Drift(side)) = slip {
+            want = (want + side * 6.0).clamp(-narrow.max(1.0), narrow.max(1.0));
+        }
+        let (mut steer, sharp) = self.hold_line(i, want);
+        match slip {
+            Some(Mistake::Wide) => steer *= 0.62,
+            Some(Mistake::Weave(side)) => steer += side * 0.55 * (self.time * 9.0).sin(),
+            _ => {}
+        }
         // vorausschauend vom Gas, wenn die nächste Kurve zu eng fürs Tempo ist
         let soon = [0.35f32, 0.6, 0.85].iter().map(|d| { let a = tr.at(me.s + v * d); if a.k.abs() * a.half > 1.5 { 0.0 } else { (a.kv.dot(a.r) * v / turn_rate(v)).abs() } }).fold(0.0, f32::max);
         let edge = me.x.abs() > lim && !closed;
@@ -448,13 +455,17 @@ impl Race {
         let keep = if refill { 26.0 } else { 50.0 - 14.0 * me.skill };
         let air = me.h > 0.4;
         let level = self.level as f32;
+        // Auf der freien Gerade gezielt. Schwächere zünden auch mal zur falschen Zeit.
+        let pays = self.boost_pays(i);
+        let last = me.lap >= self.laps && me.s > tr.len * 0.55;
         let me = &mut self.ships[i];
         let dice = me.rng.next();
         Input {
             steer: steer.clamp(-1.0, 1.0),
-            gas: if sharp.max(soon) > 1.10 && !air { 0.35 } else { 1.0 },
+            gas: if slip == Some(Mistake::Lift) { 0.5 } else if sharp.max(soon) > 1.10 && slip != Some(Mistake::Wide) && !air { 0.35 } else { 1.0 },
             brake: sharp > 1.55 && !air,
-            boost: me.lap > 1 && me.energy > keep && sharp < 0.35 && !edge && dice < 0.004 + 0.008 * me.skill,
+            boost: me.lap > 1 && me.energy > if last { 20.0 } else { keep } && sharp < 0.35 && !edge
+                && dice < if pays { 0.012 + 0.03 * me.skill } else { 0.0035 * (1.0 - me.skill) * (2.0 - level).max(0.0) },
             lean: if steer.abs() > 0.92 && sharp > 0.5 { steer.signum() } else { 0.0 },
             ram: if dice < 0.008 + 0.004 * level { ram } else { 0.0 },
             spin: spin && dice > 0.9988 - 0.0008 * level,
@@ -463,6 +474,7 @@ impl Race {
     }
 
     fn drive(&mut self, i: usize, inp: Input, go: bool, lead: f32) {
+        let form = self.form(i);
         let tr = self.track.clone();
         let time = self.time;
         let level = self.level;
@@ -583,8 +595,8 @@ impl Race {
             acc = acc.max(1.5);
         }
         if sh.seat.is_none() || sh.finish.is_some() {
-            let base = [0.905, 0.955, 1.0][level.min(2)];
-            top *= base + 0.045 * sh.skill;
+            let base = [0.882, 0.926, 0.967][level.min(2)];
+            top *= base + 0.045 * sh.skill + [0.016, 0.013, 0.009][level.min(2)] * form;
             if lead > f32::MIN && mode != Mode::Time {
                 let gap = lead - sh.progress(tr.len);
                 top *= 1.0 + (gap / 9000.0).clamp(-0.05, 0.045);
