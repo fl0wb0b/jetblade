@@ -4,7 +4,9 @@
 > **Roadmap-Version:** 0.1  
 > **Stand der Bestandsaufnahme:** 27.12.2026  
 > **Projekt:** [fl0wb0b/jetblade](https://github.com/fl0wb0b/jetblade)  
-> **Aktuelle Spielversion:** v0.1.1
+> **Spielversion zur Bestandsaufnahme:** v0.1.1
+>
+> Die folgende Planung dokumentiert den damaligen Stand. Der aktuelle interne Kandidat ist [v0.2.0-rc.1](CHANGELOG.md).
 
 ## 1. Vision und Entwicklungsziele
 
