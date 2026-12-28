@@ -183,6 +183,9 @@ impl App {
                 panel.text(247., 135., Align2::RIGHT_CENTER, &time(best), 21., PAPER);
             }
             panel.power(r, s, state);
+            if !minimal {
+                panel.rear(r, s);
+            }
             if cfg.minimap {
                 let rect = panel.map_box();
                 let ghost = ghost_sample(ghost, r.time).map(|p| p[0]);
@@ -296,11 +299,26 @@ impl Panel<'_> {
     // Abgeschrägte Außenkanten, flache Innenseite für die Daten.
     fn plate(&self, rect: Rect, cut: f32, color: Color32) {
         if self.background > 0.0 {
-            self.gauge(rect, cut, a(color, self.background));
+            let edge = Stroke::new(self.dim.z, a(STEEL, 0.22 * self.background));
+            self.shape(rect, cut, a(color, self.background), edge);
         }
     }
 
     fn gauge(&self, rect: Rect, cut: f32, color: Color32) {
+        self.shape(rect, cut, color, Stroke::NONE);
+    }
+
+    /// Dreieck nach oben oder unten, für Platzwechsel und Nachbarn im Feld.
+    fn arrow(&self, at: Pos2, size: f32, up: bool, color: Color32) {
+        let (x, y) = (size * self.dim.z, size * self.dim.z * if up { -1. } else { 1. });
+        self.k.p.add(egui::Shape::convex_polygon(
+            vec![at + vec2(-x, -y * 0.6), at + vec2(x, -y * 0.6), at + vec2(0., y * 0.8)],
+            color,
+            Stroke::NONE,
+        ));
+    }
+
+    fn shape(&self, rect: Rect, cut: f32, color: Color32, edge: Stroke) {
         let d = vec2((cut * self.dim.z).min(rect.width() * 0.45), 0.);
         self.k.p.add(egui::Shape::convex_polygon(
             vec![
@@ -310,7 +328,7 @@ impl Panel<'_> {
                 rect.left_bottom(),
             ],
             color,
-            Stroke::NONE,
+            edge,
         ));
     }
 
@@ -387,6 +405,10 @@ impl Panel<'_> {
                 "POS"
             };
             self.text(x, cy - 13., Align2::LEFT_CENTER, label, 20., tint);
+            if place_flash > 0. && state.place_dir != 0 {
+                let up = state.place_dir > 0;
+                self.arrow(d.at(x + 46., cy - 13.), 7. + 5. * place_flash, up, color);
+            }
             if !ko {
                 self.text(
                     x,
@@ -432,27 +454,62 @@ impl Panel<'_> {
             }
         }
         if !compact && !ko && !is_time && s.place > 1 && s.active() && s.finish.is_none() {
-            let ahead = &r.ships[r.order[s.place - 2]];
-            if ahead.active() && ahead.finish.is_none() && r.time > 0.0 {
-                let gap = (ahead.progress(r.track.len) - s.progress(r.track.len)).max(0.);
-                self.plate(d.rect(20., 120., 227., 30.), 7., a(NIGHT, 0.76));
-                self.text(
-                    35.,
-                    135.,
-                    Align2::LEFT_CENTER,
-                    CRAFTS[ahead.craft].name,
-                    20.,
-                    PAPER,
-                );
-                self.text(
-                    228.,
-                    135.,
-                    Align2::RIGHT_CENTER,
-                    &format!("{gap:.0} m"),
-                    20.,
-                    GOLD,
-                );
+            self.neighbour(r, s, &r.ships[r.order[s.place - 2]], true);
+        }
+        if !compact && !ko && !is_time && s.place < r.order.len() && s.active() && s.finish.is_none() {
+            self.neighbour(r, s, &r.ships[r.order[s.place]], false);
+        }
+    }
+
+    /// Vorder- oder Hintermann mit Abstand.
+    fn neighbour(&self, r: &Race, s: &Ship, other: &Ship, ahead: bool) {
+        if !other.active() || other.finish.is_some() || r.time <= 0.0 {
+            return;
+        }
+        let d = self.dim;
+        let y = if ahead || s.place == 1 { 120. } else { 153. };
+        let gap = (other.progress(r.track.len) - s.progress(r.track.len)).abs();
+        let color = if ahead {
+            GOLD
+        } else if gap < 20. {
+            RED
+        } else {
+            STEEL
+        };
+        self.plate(d.rect(20., y, 249., 30.), 7., a(NIGHT, 0.80));
+        self.arrow(d.at(39., y + 15.), 6., ahead, color);
+        self.text(54., y + 15., Align2::LEFT_CENTER, CRAFTS[other.craft].name, 20., PAPER);
+        self.text(251., y + 15., Align2::RIGHT_CENTER, &format!("{gap:.0} m"), 20., color);
+    }
+
+    /// Warnt vor Gegnern dicht im Rücken, auf der Seite, auf der sie kommen.
+    fn rear(&self, r: &Race, s: &Ship) {
+        if r.mode == Mode::Time || !s.active() || s.finish.is_some() || r.time < 1. {
+            return;
+        }
+        let mut near = [f32::MAX; 2];
+        for o in r.ships.iter().filter(|o| o.active() && o.finish.is_none()) {
+            let back = -r.track.delta(s.s, o.s);
+            if (4.0..42.).contains(&back) {
+                let side = &mut near[usize::from(o.x > s.x)];
+                *side = side.min(back);
             }
+        }
+        let z = self.dim.z;
+        let base = self.dim.full.center_bottom() - vec2(0., if self.dim.split { 40. } else { 58. } * z);
+        for (i, gap) in near.into_iter().enumerate() {
+            if gap == f32::MAX {
+                continue;
+            }
+            let side = i as f32 * 2. - 1.;
+            let close = 1. - (gap - 4.) / 38.;
+            let color = if gap < 16. { RED } else { GOLD };
+            let at = base + vec2(side * 196. * z, 0.);
+            for j in 0..3 {
+                let level = (close * 3.4 - j as f32).clamp(0.12, 1.);
+                self.arrow(at - vec2(0., (j as f32 * 19.) * z), 13. - 1.5 * j as f32, true, a(color, 0.92 * level));
+            }
+            self.labels.draw(at + vec2(0., 20. * z), Align2::CENTER_CENTER, &format!("{gap:.0} m"), W::Bold, 18., color);
         }
     }
 
@@ -575,12 +632,7 @@ impl Panel<'_> {
             self.text(-40., -height - 38., Align2::RIGHT_CENTER, label, 21., col);
         }
         let step = (width - 64.) / 22.;
-        self.gauge(
-            d.rect(edge + 14., -41., width - 61., 14.),
-            3.,
-            a(NIGHT, 0.84),
-        );
-        // Alle Segmente in einem Mesh statt 22 einzelner Polygonpfade.
+        // Ansteigende Segmente: Höhe und Farbe zeigen das Tempo auch im Augenwinkel. Alle Segmente in einem Mesh statt 22 einzelner Polygonpfade.
         let mut segments = egui::Mesh::default();
         segments.reserve_vertices(22 * 4);
         segments.reserve_triangles(22 * 2);
@@ -590,13 +642,16 @@ impl Panel<'_> {
             let level = (fraction * 22. - i as f32).clamp(0., 1.);
             let c = if active {
                 MINT
-            } else if i < 16 {
+            } else if i < 14 {
                 PAPER
+            } else if i < 19 {
+                GOLD
             } else {
-                accent
+                RED
             };
-            let bar = d.rect(x, -39., step - 1., 10.);
-            let fill = a(c, 0.18 + 0.82 * level);
+            let tall = if compact { 8. } else { 8. + 17. * (i as f32 / 21.).powf(1.6) };
+            let bar = d.rect(x, -29. - tall, step - 1.5, tall);
+            let fill = a(c, 0.20 + 0.80 * level);
             let first = segments.vertices.len() as u32;
             for p in [
                 bar.left_top() + cut,
@@ -630,7 +685,7 @@ impl Panel<'_> {
         } else {
             0.
         };
-        let y = if compact { -95. } else { -108. };
+        let y = if compact { -99. } else { -112. };
         self.plate(d.rect(20., y, w, -20. - y), 16., a(NIGHT, 0.9));
         if low {
             self.gauge(d.rect(20., y, w, 3. + pulse * 3.), 1., c);
@@ -661,10 +716,13 @@ impl Panel<'_> {
             21.,
             if low || s.charge { c } else { PAPER },
         );
+        // So oft reicht die Energie noch für einen Boost
+        let shots = ((e - 1.) / BOOST_COST).max(0.) as u32;
+        let ready = format!("BOOST × {shots}");
         let (status, color) = match boost(s) {
             Boost::Locked => ("BOOST AB R. 2", STEEL),
             Boost::Low => ("BOOST GESPERRT", RED),
-            Boost::Ready => ("BOOST BEREIT", MINT),
+            Boost::Ready => (ready.as_str(), MINT),
             Boost::Active => ("BOOST AKTIV", MINT),
             Boost::Off => ("–", STEEL),
         };
@@ -677,7 +735,7 @@ impl Panel<'_> {
             37.,
             c,
         );
-        let rail = d.rect(40., -49., w - 40., 16.);
+        let rail = d.rect(40., if compact { -51. } else { -57. }, w - 40., if compact { 18. } else { 24. });
         self.gauge(rail.expand(1.8 * d.z), 4., a(NIGHT, 0.84));
         let fill = |level: f32| {
             Rect::from_min_size(
@@ -696,22 +754,18 @@ impl Panel<'_> {
                 if delta > 0. { PAPER } else { c },
             );
         }
-        let limit = fill(BOOST_COST + 1.).right();
-        self.k.p.line_segment(
-            [
-                pos2(limit, rail.top() - 2. * d.z),
-                pos2(limit, rail.bottom() + 2. * d.z),
-            ],
-            Stroke::new(2.4 * d.z, INK),
-        );
-        if !compact {
-            self.text(
-                44.,
-                -61.,
-                Align2::LEFT_CENTER,
-                &format!("BOOST   −{BOOST_COST:.0}"),
-                16.,
-                STEEL,
+        if e > 4. {
+            // Lichtkante auf der oberen Hälfte
+            let shine = Rect::from_min_size(rail.min, vec2(fill(e).width() - 3. * d.z, rail.height() * 0.34));
+            self.gauge(shine, 2., a(PAPER, 0.26));
+        }
+        // Eine Marke je Boost
+        for k in 1..=(99. / BOOST_COST) as i32 {
+            let at = fill(BOOST_COST * k as f32 + 1.).right();
+            let ink = if e > BOOST_COST * k as f32 { INK } else { a(STEEL, 0.5) };
+            self.k.p.line_segment(
+                [pos2(at + 1.5 * d.z, rail.top()), pos2(at - 1.5 * d.z, rail.bottom())],
+                Stroke::new(if k == 1 { 3. } else { 1.8 } * d.z, ink),
             );
         }
         if s.active() && s.finish.is_none() && (!self.minimal || s.drift > 0. || self.drift_kick) {
@@ -764,9 +818,9 @@ impl Panel<'_> {
         let d = self.dim;
         let small = d.split || self.minimal;
         let (w, h, base) = if small {
-            (158., 101., -144.)
+            (158., 101., -148.)
         } else {
-            (224., 150., -164.)
+            (224., 150., -168.)
         };
         let rect = d.rect(24., base - h, w, h);
         self.plate(rect, 15., a(NIGHT, 0.56));
