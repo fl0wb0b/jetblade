@@ -5,15 +5,15 @@ use layout::Layout;
 use performance::{FACTORY, N, sheet};
 
 mod input;
-mod layout;
-mod paint;
+pub(super) mod layout;
+pub(super) mod paint;
 mod performance;
 mod portraits;
 mod preview;
 #[cfg(test)]
 mod tests;
 
-const STEEL: Color32 = Color32::from_rgb(157, 186, 202);
+pub(super) const STEEL: Color32 = Color32::from_rgb(157, 186, 202);
 
 #[derive(Default)]
 struct Animation {
@@ -58,6 +58,14 @@ pub(super) struct Hangar {
 }
 
 impl Hangar {
+    pub(super) fn setup_portrait(&self, k: &Ink, no: u8, r: Rect) {
+        self.portraits.paint(k, no, r, false, 1.);
+    }
+
+    pub(super) fn menu_motion(&mut self, dt: f32) {
+        self.angle = (self.angle + dt * 0.37) % std::f32::consts::TAU;
+    }
+
     pub(super) fn register(&mut self, mesh: &craft::Mesh) {
         self.bounds.push(preview::Bounds::measure(mesh));
     }
@@ -159,7 +167,7 @@ impl App {
             self.save.store();
         }
         if !self.save.reduced_motion {
-            hangar.angle = (hangar.angle + dt * 0.37) % std::f32::consts::TAU;
+            hangar.menu_motion(dt);
         }
         for h in 0..l.players() {
             let id = self.save.craft[h];

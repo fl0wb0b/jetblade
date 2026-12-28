@@ -71,6 +71,26 @@ fn originals_present_and_reserved_image_outside_public_set() {
     for i in 1..=30 {
         let im = read(format!("Pilot_{i:02}.png"));
         assert_eq!(im.dimensions(), (1024, 1024));
+        // Der öffentliche Checkout enthält nur die 30 freigegebenen Originale.
+        // Beide eingebetteten Größen müssen exakt aus der richtigen PNG stammen.
+        for (index, side) in [512, 128].into_iter().enumerate() {
+            let small =
+                image::imageops::resize(&im, side, side, image::imageops::FilterType::Triangle);
+            let mut expected = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut expected, 96)
+                .encode_image(&small)
+                .unwrap();
+            assert!(
+                portraits::public(i).unwrap()[index] == expected,
+                "Pilot {i}, {side} px"
+            );
+        }
+    }
+    // Bei lokal vorhandener Reserve zusätzlich den ursprünglichen Negativtest ausführen.
+    let reserve = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets/pilots/reserved/Pilot_30_2.png");
+    if !reserve.try_exists().unwrap() {
+        return;
     }
     let helmet = read("Pilot_30.png".into());
     let future = read("reserved/Pilot_30_2.png".into());

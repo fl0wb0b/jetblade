@@ -40,7 +40,7 @@ const ROWS: [(Setting, &str); 7] = [
     (Style, "Look"),
     (Camera, "Kamera"),
     (Fullscreen, "Vollbild"),
-    (Motion, "Kameraeffekte"),
+    (Motion, "Kamera & Menüs"),
 ];
 
 const HUD_ROWS: [(Setting, &str); 7] = [

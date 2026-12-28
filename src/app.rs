@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
+mod course;
 mod effects;
 mod hangar;
 mod hud;
@@ -21,6 +22,8 @@ mod options;
 mod pause;
 
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
+const LAPS: i32 = 3;
+const LIMIT: i32 = 150;
 const LEVELS: [&str; 3] = ["Novize", "Profi", "Meister"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -29,6 +32,7 @@ enum Screen {
     Craft,
     Tune,
     Course,
+    Setup,
     Race,
     Results,
     Records,
@@ -73,6 +77,8 @@ struct Note {
     col: Color32,
     priority: u8,
 }
+
+type WorldLoad = Receiver<(Arc<Track>, World)>;
 
 struct Gpu {
     r: Renderer,
@@ -119,11 +125,11 @@ pub struct App {
     options: options::Interaction,
     hangar: hangar::Hangar,
     main_sel: usize,
-    course: usize,
+    course: course::Browser,
     mode: Mode,
     race: Option<Race>,
     demo: bool,
-    loading: Option<Receiver<(Arc<Track>, World)>>,
+    loading: Option<WorldLoad>,
     cup: Option<Cup>,
     track_id: Option<usize>,
     random_seed: u32,
@@ -152,8 +158,6 @@ pub struct App {
     end_t: f32,
     new_best: bool,
     map: Vec<glam::Vec2>,
-    outlines: Vec<Vec<glam::Vec2>>,
-    lens: Vec<f32>,
     flash: f32,
     /// Abstand zu jedem Gegner im letzten Bild
     gaps: [f32; 30],
@@ -230,7 +234,7 @@ impl App {
             sel: 0,
             options: Default::default(),
             main_sel: 0,
-            course: 0,
+            course: course::Browser::new(tracks),
             mode: Mode::Cup,
             race: None,
             demo: true,
@@ -263,8 +267,6 @@ impl App {
             end_t: 0.0,
             new_best: false,
             map: vec![],
-            outlines: tracks.iter().map(|t| t.outline(160)).collect(),
-            lens: tracks.iter().map(|t| t.len).collect(),
             flash: 0.0,
             gaps: [0.0; 30],
             fade: 0.0,
@@ -281,7 +283,7 @@ impl App {
         if app.save.fullscreen && !quiet {
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
         }
-        let demo_track = if quiet { 0 } else { seed as usize % 12 };
+        let demo_track = if quiet { 0 } else { seed as usize % TRACKS.len() };
         if let Some(v) = show {
             app.debug_view(&v);
         } else {
@@ -303,11 +305,26 @@ impl App {
                 self.save.craft[0] = n(1, 0.0) as usize % 30;
                 self.sel = self.save.craft[0];
             }
-            "strecken" => {
-                self.mode = Mode::Single;
-                self.screen = Screen::Course;
+            "strecken" | "cups" | "zeitwahl" | "setup" | "cupsetup" | "duellsetup" | "rahmen" | "abrauemer" => {
+                self.mode = match p[0] {
+                    "cups" | "cupsetup" => Mode::Cup,
+                    "zeitwahl" => Mode::Time,
+                    "rahmen" | "duellsetup" => Mode::Duel,
+                    "abrauemer" => Mode::Knockout,
+                    _ => Mode::Single,
+                };
+                if self.mode == Mode::Duel {
+                    self.save.craft = [2, 2];
+                    self.save.tune = [0.25, 0.75];
+                }
+                if p[0] == "rahmen" {
+                    self.go(Screen::Craft);
+                } else {
+                    self.course.select(n(1, 0.) as usize % TRACKS.len());
+                    self.go(if p[0].ends_with("setup") { Screen::Setup } else { Screen::Course });
+                    return;
+                }
             }
-            "cups" => self.screen = Screen::Course,
             "optionen" => self.screen = Screen::Options,
             "hilfe" => self.screen = Screen::Help,
             "zeiten" => self.screen = Screen::Records,
@@ -328,7 +345,7 @@ impl App {
                 self.screen = Screen::Race;
                 self.jump = Some(n(2, 10.0));
                 self.save.craft[0] = n(3, 0.0) as usize % 30;
-                self.start_load(Some(n(1, 0.0) as usize % 12));
+                self.start_load(Some(n(1, 0.0) as usize % TRACKS.len()));
                 return;
             }
         }
@@ -347,6 +364,7 @@ impl App {
     fn start_load(&mut self, id: Option<usize>) {
         let (tx, rx) = channel();
         let seed = self.random_seed;
+        self.course.release();
         self.track_id = id;
         self.load_error = false;
         self.race = None;
@@ -403,7 +421,7 @@ impl App {
         append_players(&mut grid, mine.iter().enumerate().map(|(h, c)|
             Entry { craft: *c, human: Some(h), tune: self.save.tune[h], skill: 0.6 }
         ).collect());
-        let mut r = Race::new(tr, if self.demo { Mode::Knockout } else { self.mode }, 3, if self.demo { 2 } else { self.save.level }, &grid, (self.rng.next() * 1e6) as u32);
+        let mut r = Race::new(tr, if self.demo { Mode::Knockout } else { self.mode }, LAPS, if self.demo { 2 } else { self.save.level }, &grid, (self.rng.next() * 1e6) as u32);
         if self.mode == Mode::Knockout && !self.demo {
             for s in r.ships.iter_mut().filter(|s| s.human.is_none()) {
                 s.energy = 48.0;
@@ -448,10 +466,23 @@ impl App {
         if s.hangar() {
             self.hangar.enter(self.screen == Screen::Main);
         }
+        if s.browser() {
+            // Auch ein verspätetes Ergebnis des Demo-Laders darf hier kein Race erzeugen.
+            self.loading = None;
+            self.race = None;
+            if !self.screen.browser() {
+                self.gpu.lock().unwrap().pending = None;
+            }
+            self.frame_poses.clear();
+            self.course.enter();
+        } else if s == Screen::Main && self.screen.hangar()
+            && self.race.is_none() && self.loading.is_none()
+        {
+            self.start_load(self.track_id);
+        }
         self.screen = s;
         self.sel = match s {
             Screen::Main => self.main_sel,
-            Screen::Course => self.course,
             _ => 0,
         };
     }
@@ -485,7 +516,7 @@ impl App {
             let change = |key| {
                 if self.screen == Screen::Options
                     || self.paused
-                    || self.screen == Screen::Course
+                    || self.screen.browser()
                         && matches!(key, Key::Enter | Key::Space | Key::Escape | Key::Backspace)
                 {
                     options::pressed(i, key)
@@ -703,7 +734,7 @@ impl App {
             let s = &r.ships[self.me(h)];
             s.finish.is_some() || s.state == State::Out
         });
-        let ko_end = self.mode == Mode::Knockout && (r.time > 150.0 || r.ships.iter().filter(|s| s.human.is_none()).all(|s| !s.active()));
+        let ko_end = self.mode == Mode::Knockout && (r.time > LIMIT as f32 || r.ships.iter().filter(|s| s.human.is_none()).all(|s| !s.active()));
         if done || ko_end {
             let first = self.end_t == 0.0;
             self.end_t += dt;
@@ -1006,6 +1037,12 @@ impl App {
 
     fn fill_scene(&self, px: [u32; 2], sc: &mut Scene) {
         let (w, h) = (px[0] as i32, px[1] as i32);
+        if self.screen.browser() {
+            if self.screen == Screen::Course {
+                self.course.scene(sc, px);
+            }
+            return;
+        }
         if self.screen.hangar() {
             self.hangar.scene(
                 sc,
@@ -1276,26 +1313,6 @@ impl App {
         hit
     }
 
-    fn chips(&mut self, ctx: &egui::Context, k: &Ink, at: Pos2, items: &[&str], on: usize) -> Option<usize> {
-        let mut x = at.x;
-        let mut hit = None;
-        for (i, s) in items.iter().enumerate() {
-            let w = k.width(s, W::Bold, 25.0) + 34.0 * k.k;
-            let r = Rect::from_min_size(pos2(x, at.y), vec2(w, 38.0 * k.k));
-            if i == on {
-                k.skew(r, PAPER);
-            } else {
-                k.skew(r, a(INK, 0.6));
-            }
-            k.text(r.center(), Align2::CENTER_CENTER, s, W::Bold, 25.0, if i == on { INK } else { PAPER });
-            if self.click(ctx, r).1 {
-                hit = Some(i);
-            }
-            x += w + 4.0 * k.k;
-        }
-        hit
-    }
-
     fn foot(&self, k: &Ink, full: Rect, s: &str) {
         k.text(pos2(full.left() + 56.0 * k.k, full.bottom() - 26.0 * k.k), Align2::LEFT_BOTTOM, s, W::Medium, 22.0, DIM);
     }
@@ -1332,7 +1349,7 @@ impl App {
             match i {
                 0..=4 => {
                     self.mode = [Mode::Cup, Mode::Single, Mode::Time, Mode::Knockout, Mode::Duel][i];
-                    self.course = 0;
+                    self.course.select(0);
                     self.go(Screen::Craft);
                 }
                 5 => self.go(Screen::Records),
@@ -1340,123 +1357,6 @@ impl App {
                 7 => self.go(Screen::Help),
                 _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
-        }
-    }
-
-    fn course_map(&self, k: &Ink, i: usize, r: Rect, c: Color32, w: f32) {
-        let f = fit(&self.outlines[i], r);
-        let mut l: Vec<Pos2> = self.outlines[i].iter().map(|p| f(*p)).collect();
-        l.push(l[0]);
-        k.p.add(egui::Shape::line(l, Stroke::new(w * k.k, c)));
-    }
-
-    fn menu_course(&mut self, ctx: &egui::Context, k: &Ink, full: Rect, n: Nav) {
-        let z = k.k;
-        k.p.rect_filled(full, 0.0, a(INK, 0.72));
-        let x = full.left() + 56.0 * z;
-        let cup = self.mode == Mode::Cup;
-        k.slant(pos2(x, full.top() + 26.0 * z), Align2::LEFT_TOP, if cup { "Cup wählen" } else { "Strecke wählen" }, W::Black, 58.0, PAPER);
-        if self.mode != Mode::Time {
-            if n.tab {
-                self.save.level = (self.save.level + 1) % 3;
-            }
-            let lx = full.right() - 410.0 * z;
-            k.text(pos2(lx - 10.0 * z, full.top() + 62.0 * z), Align2::RIGHT_CENTER, "Gegner (Tab)", W::Medium, 25.0, DIM);
-            if let Some(l) = self.chips(ctx, k, pos2(lx, full.top() + 43.0 * z), &LEVELS, self.save.level) {
-                self.save.level = l;
-            }
-        }
-        let mut ok = n.ok;
-        let area = Rect::from_min_max(pos2(x, full.top() + 118.0 * z), pos2(full.right() - 56.0 * z, full.bottom() - 74.0 * z));
-        if cup {
-            if n.dy != 0 || n.dx != 0 {
-                self.sel = (self.sel as i32 + n.dy + n.dx).rem_euclid(3) as usize;
-                self.audio.play(Sfx::Click, 0.8, 0.0);
-            }
-            self.sel = self.sel.min(2);
-            let rh = area.height() / 3.0;
-            for c in 0..3 {
-                let r = Rect::from_min_size(area.min + vec2(0.0, c as f32 * rh), vec2(area.width(), rh - 14.0 * z));
-                let (over, click) = self.click(ctx, r);
-                if over || click {
-                    self.sel = c;
-                }
-                ok |= click;
-                let on = self.sel == c;
-                k.skew(r, if on { RED } else { a(INK, 0.75) });
-                let fg = if on { INK } else { PAPER };
-                let tx = r.left() + 58.0 * z;
-                k.text(pos2(tx, r.center().y - 22.0 * z), Align2::LEFT_CENTER, CUPS[c].0, W::Black, 50.0, fg);
-                k.text(pos2(tx, r.center().y + 18.0 * z), Align2::LEFT_CENTER, CUPS[c].1, W::Medium, 26.0, fg);
-                if let Some(b) = self.save.cups.get(&format!("{}-{}", c, self.save.level)) {
-                    k.text(pos2(tx, r.center().y + 48.0 * z), Align2::LEFT_CENTER, &format!("Bisher Platz {b}"), W::Bold, 23.0, fg);
-                }
-                let w = (r.width() - 390.0 * z) / 4.0;
-                for t in 0..4 {
-                    let q = Rect::from_min_size(pos2(r.left() + 340.0 * z + t as f32 * w, r.top() + 20.0 * z), vec2(w - 30.0 * z, r.height() - 70.0 * z));
-                    self.course_map(k, c * 4 + t, q, fg, 3.0);
-                    k.text(pos2(q.center().x, r.bottom() - 14.0 * z), Align2::CENTER_BOTTOM, TRACKS[c * 4 + t].name, W::Bold, 24.0, fg);
-                }
-            }
-        } else {
-            let extra = self.mode != Mode::Time;
-            let count = if extra { 13 } else { 12 };
-            if n.dx != 0 || n.dy != 0 {
-                let (cx, cy) = ((self.sel % 4) as i32, (self.sel / 4) as i32);
-                self.sel = if self.sel == 12 {
-                    if n.dy > 0 { 0 } else if n.dy < 0 { 8 } else { 12 }
-                } else if extra && (cy + n.dy > 2 || cy + n.dy < 0) {
-                    12
-                } else {
-                    ((cy + n.dy).rem_euclid(3) * 4 + (cx + n.dx).rem_euclid(4)) as usize
-                };
-                self.audio.play(Sfx::Click, 0.8, 0.0);
-            }
-            self.sel = self.sel.min(count - 1);
-            let rh = (area.height() - if extra { 62.0 * z } else { 0.0 }) / 3.0;
-            let w = area.width() / 4.0;
-            for i in 0..12 {
-                let r = Rect::from_min_size(area.min + vec2((i % 4) as f32 * w, (i / 4) as f32 * rh), vec2(w - 10.0 * z, rh - 10.0 * z));
-                let (over, click) = self.click(ctx, r);
-                if over || click {
-                    self.sel = i;
-                }
-                ok |= click;
-                let on = self.sel == i;
-                k.skew(r, if on { RED } else { a(INK, 0.75) });
-                let fg = if on { INK } else { PAPER };
-                self.course_map(k, i, Rect::from_min_max(r.min + vec2(60.0 * z, 16.0 * z), r.max - vec2(60.0 * z, 66.0 * z)), fg, 3.0);
-                k.text(pos2(r.center().x, r.bottom() - 30.0 * z), Align2::CENTER_BOTTOM, TRACKS[i].name, W::Black, 30.0, fg);
-                k.text(pos2(r.center().x, r.bottom() - 9.0 * z), Align2::CENTER_BOTTOM, &format!("{}, {:.1} km", TRACKS[i].place, self.lens[i] / 1000.0).replace('.', ","), W::Medium, 21.0, fg);
-            }
-            if extra {
-                let r = Rect::from_min_size(pos2(area.left(), area.bottom() - 54.0 * z), vec2(area.width() - 10.0 * z, 52.0 * z));
-                let (over, click) = self.click(ctx, r);
-                if over || click {
-                    self.sel = 12;
-                }
-                ok |= click;
-                let on = self.sel == 12;
-                k.skew(r, if on { RED } else { a(INK, 0.75) });
-                k.text(r.center(), Align2::CENTER_CENTER, "Zufallsstrecke", W::Bold, 28.0, if on { INK } else { PAPER });
-            }
-        }
-        self.course = self.sel;
-        self.foot(k, full, "Enter startet, Esc zurück");
-        if ok {
-            self.audio.play(Sfx::Pick, 1.0, 0.0);
-            self.save.store();
-            if cup {
-                self.cup = Some(Cup { id: self.sel, race: 0, points: [0; 30], tries: 3, counted: false });
-                self.launch(Some(self.sel * 4));
-            } else if self.sel == 12 {
-                self.random_seed = (self.rng.next() * 9999.0) as u32 + 1;
-                self.launch(None);
-            } else {
-                self.launch(Some(self.sel));
-            }
-        } else if n.back {
-            self.go(Screen::Tune);
         }
     }
 
@@ -1598,7 +1498,7 @@ impl App {
             k.text(pos2(x + 3.0 * z, full.top() + (190.0 + 34.0 * j as f32) * z), Align2::LEFT_CENTER, &format!("Runde {}   {}", j + 1, time(*l)), W::Medium, 28.0, PAPER);
         }
         // Weiter
-        let last = self.cup.as_ref().is_some_and(|c| c.race == 3);
+        let last = self.cup.as_ref().is_some_and(|c| c.race + 1 == course::order(c.id).len());
         let tries = self.cup.as_ref().map_or(0, |c| c.tries);
         let items: Vec<String> = match (&self.cup, out) {
             (Some(_), true) if tries > 0 => vec![format!("Neuer Versuch, noch {tries}"), "Cup abbrechen".into()],
@@ -1629,14 +1529,14 @@ impl App {
                 (true, true, 0) if tries > 0 => {
                     let c = self.cup.as_mut().unwrap();
                     c.tries -= 1;
-                    let id = c.id * 4 + c.race;
+                    let id = course::order(c.id)[c.race];
                     self.launch(Some(id));
                 }
                 (true, false, 0) if !last => {
                     let c = self.cup.as_mut().unwrap();
                     c.race += 1;
                     c.counted = false;
-                    let id = c.id * 4 + c.race;
+                    let id = course::order(c.id)[c.race];
                     self.launch(Some(id));
                 }
                 (false, _, 0) => self.launch(self.track_id),
@@ -1728,7 +1628,7 @@ impl eframe::App for App {
             }
         }) {
             self.save.style = (self.save.style + 1) % 4;
-            self.save.store();
+            if self.shot.is_none() { self.save.store(); }
             for h in 0..self.cams.len().min(2) {
                 self.note(h, STYLES[self.save.style], "Look, V wechselt weiter".into(), PAPER);
             }
@@ -1752,7 +1652,8 @@ impl eframe::App for App {
                 }
             }
         }
-        let still = self.paused || self.screen.hangar();
+        let presenting = self.screen.hangar() || self.screen.browser();
+        let still = self.paused || presenting;
         if !still {
             effects::advance(&mut self.parts, sim_dt);
             self.run(sim_dt);
@@ -1765,7 +1666,7 @@ impl eframe::App for App {
                 }
             }
         }
-        if !self.screen.hangar() {
+        if !presenting {
             self.update_poses();
             if !still {
                 self.trail_update();
@@ -1778,7 +1679,7 @@ impl eframe::App for App {
         // Wetterleuchten
         self.flash = (self.flash - dt * 5.0).max(0.0);
         let storm = self.race.as_ref().is_some_and(|r| r.track.env == Env::Storm);
-        if storm && !self.screen.hangar() && !self.paused && self.rng.next() < dt * 0.35 {
+        if storm && !presenting && !self.paused && self.rng.next() < dt * 0.35 {
             self.flash = self.rng.range(0.5, 1.4);
         }
 
@@ -1819,7 +1720,11 @@ impl eframe::App for App {
         let ppp = ctx.pixels_per_point();
         let px = [(full.width() * ppp).round() as u32, (full.height() * ppp).round() as u32];
         let p = ctx.layer_painter(egui::LayerId::background());
-        let next = if self.screen.hangar() {
+        let next = if self.screen.browser() {
+            self.prepare_browser(&ctx, full, nav, dt);
+            self.hangar.background(&p, full);
+            None
+        } else if self.screen.hangar() {
             self.hangar.background(&p, full);
             self.prepare_hangar(&ctx, full, dt)
         } else {
@@ -1839,7 +1744,7 @@ impl eframe::App for App {
                     g.r.render(gl, &scene, painter.intermediate_fbo());
                 })),
             });
-        } else {
+        } else if !self.screen.browser() {
             p.rect_filled(full, 0.0, INK);
         }
         let z = (full.height() / 800.0).min(full.width() / 1180.0);
@@ -1861,7 +1766,7 @@ impl eframe::App for App {
                     self.go(screen);
                 }
             }
-            Screen::Course => self.menu_course(&ctx, &k, full, nav),
+            Screen::Course | Screen::Setup => self.paint_browser(&p, full),
             Screen::Options => {
                 if self.paused {
                     self.race_hud(&k, full);
@@ -1881,7 +1786,7 @@ impl eframe::App for App {
         }
 
         // Prüfbild
-        if self.race.is_some() || self.shot.is_none() {
+        if self.race.is_some() || self.screen.browser() || self.shot.is_none() {
             self.frames += 1;
         }
         let ready = match self.script.iter().map(|q| q.0).max() {
@@ -1904,7 +1809,11 @@ impl eframe::App for App {
         if *self.shot_done.lock().unwrap() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        ctx.request_repaint();
+        if self.screen.browser() && self.save.reduced_motion && self.shot.is_none() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(40));
+        } else {
+            ctx.request_repaint();
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 //! Rennanzeigen. Keine Änderungen an Gleitern, Eingaben oder Zeitmessung.
-mod map;
+pub(super) mod map;
 mod telemetry;
 
 use super::{App, Note, ghost_sample};
