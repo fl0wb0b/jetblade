@@ -227,6 +227,7 @@ fn labels_and_speed_fit_each_viewport_with_identical_craft() {
                                 dim: d,
                                 minimal: false,
                                 animated: true,
+                                drift_kick: false,
                             };
                             let state = Player::default();
                             let s = &r.ships[i];
@@ -283,6 +284,7 @@ fn opacity_layers_keep_gauges_and_scale_only_letters() {
                     dim: Layout::new(full, false, 80),
                     minimal: false,
                     animated: true,
+                    drift_kick: false,
                 };
                 panel.power(&r, &r.ships[0], &player);
                 panel.speed(&r, &r.ships[0], &player);
@@ -313,4 +315,30 @@ fn opacity_layers_keep_gauges_and_scale_only_letters() {
     let opaque = render(1., 1.);
     assert_eq!(clear.0, opaque.0);
     assert!(opaque.1.len() > clear.1.len());
+}
+
+#[test]
+fn ready_note_ends_with_the_drift_without_clearing_other_messages() {
+    let mut r = race(Mode::Single, 1);
+    let s = &mut r.ships[0];
+    let make = |text: &str| {
+        Some(Note {
+            text: text.into(),
+            sub: String::new(),
+            t: 0.1,
+            col: GOLD,
+            priority: 2,
+        })
+    };
+    let mut note = make(DRIFT_HINT);
+    s.drift = 0.43;
+    expire_drift_hint(&mut note, s);
+    assert!(note.is_some());
+    s.drift = 0.;
+    s.kick_t = 0.56;
+    expire_drift_hint(&mut note, s);
+    assert!(note.is_none());
+    let mut other = make("Energie kritisch");
+    expire_drift_hint(&mut other, s);
+    assert!(other.is_some());
 }

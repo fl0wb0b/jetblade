@@ -29,6 +29,17 @@ impl Dashboard {
     }
 }
 
+const DRIFT_HINT: &str = "Driftschub bereit";
+
+// Der allgemeine Meldungstimer kann die Driftfreigabe überdauern.
+fn expire_drift_hint(note: &mut Option<Note>, s: &Ship) {
+    if (!s.active() || s.finish.is_some() || s.drift <= telemetry::DRIFT_READY)
+        && note.as_ref().is_some_and(|n| n.text == DRIFT_HINT)
+    {
+        *note = None;
+    }
+}
+
 fn accept(old: Option<&Note>, priority: u8) -> bool {
     old.is_none_or(|n| priority > n.priority || (n.t > 1.5 && priority >= n.priority))
 }
@@ -61,12 +72,13 @@ impl App {
     }
 
     pub(super) fn update_hud(&mut self) {
-        if self.save.hud.style == HudStyle::Classic {
-            return;
-        }
         for h in 0..self.cams.len().min(2) {
             let Some(r) = &self.race else { return };
             let s = &r.ships[self.me(h)];
+            expire_drift_hint(&mut self.notes[h], s);
+            if self.save.hud.style == HudStyle::Classic {
+                continue;
+            }
             let Some(alert) = self.dashboard.players[h].update(s, r.mode, r.time) else {
                 continue;
             };
@@ -75,13 +87,7 @@ impl App {
             }
             match alert {
                 Alert::Critical => self.notify(h, "Energie kritisch", String::new(), RED, 4),
-                Alert::Drift => self.notify(
-                    h,
-                    "Driftschub bereit",
-                    "Luftbremse loslassen".into(),
-                    GOLD,
-                    2,
-                ),
+                Alert::Drift => self.notify(h, DRIFT_HINT, "Luftbremse loslassen".into(), GOLD, 2),
                 Alert::Places(n) => self.notify(
                     h,
                     &format!("{n:+} Plätze"),
@@ -127,7 +133,8 @@ impl App {
         if cfg.style == HudStyle::Classic {
             self.classic_hud(&text, &k, full, h, background);
         } else {
-            let s = &r.ships[self.me(h)];
+            let i = self.me(h);
+            let s = &r.ships[i];
             let minimal = cfg.style == HudStyle::Minimal;
             let panel = Panel {
                 k: &k,
@@ -139,6 +146,7 @@ impl App {
                 dim: dims,
                 minimal,
                 animated: cfg.animations,
+                drift_kick: self.motion[i].drift_kick(),
             };
             let state = &self.dashboard.players[h];
             panel.timing(r, s);
@@ -231,6 +239,7 @@ struct Panel<'a> {
     dim: Layout,
     minimal: bool,
     animated: bool,
+    drift_kick: bool,
 }
 
 fn lap_time(s: &Ship, now: f32) -> Option<f32> {
@@ -551,8 +560,10 @@ impl Panel<'_> {
         if !self.minimal {
             let (label, col) = if active {
                 ("BOOST", MINT)
-            } else if s.kick_t > 0. {
+            } else if self.drift_kick {
                 ("DRIFTSCHUB", GOLD)
+            } else if s.kick_t > 0. {
+                ("LANDESCHUB", GOLD)
             } else if s.pad_t > 0. {
                 ("SCHUBFELD", GOLD)
             } else if s.draft {
@@ -703,16 +714,16 @@ impl Panel<'_> {
                 STEEL,
             );
         }
-        if s.active() && s.finish.is_none() && (!self.minimal || s.drift > 0. || s.kick_t > 0.) {
+        if s.active() && s.finish.is_none() && (!self.minimal || s.drift > 0. || self.drift_kick) {
             let ready = s.drift > telemetry::DRIFT_READY;
-            let label = if s.kick_t > 0. {
+            let label = if self.drift_kick {
                 "DRIFTSCHUB"
             } else if ready {
                 "LOSLASSEN"
             } else {
                 "DRIFT"
             };
-            let color = if ready || s.kick_t > 0. {
+            let color = if ready || self.drift_kick {
                 GOLD
             } else if s.drift > 0. {
                 MINT

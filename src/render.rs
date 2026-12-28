@@ -53,12 +53,13 @@ pub struct View {
     pub fov: f32,
     /// Rechteck im Fenster in Pixeln (x, y von unten, b, h)
     pub rect: [i32; 4],
-    pub speed: f32,
+    pub flow: Vec3,
     pub warn: f32,
     pub focus: Vec3,
     pub skip: Option<usize>,
 }
 
+#[derive(Default)]
 pub struct Scene {
     pub views: Vec<View>,
     pub ships: Vec<ShipDraw>,
@@ -553,7 +554,7 @@ impl Renderer {
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(t.hdr.1));
             self.post.i(gl, "uPass", 3);
-            self.post.f(gl, "uSpeed", v.speed);
+            self.post.v3(gl, "uFlow", v.flow);
             self.post.f(gl, "uExposure", look.exposure);
             self.post.f(gl, "uTime", s.time);
             self.post.i(gl, "uStyle", s.style as i32);
