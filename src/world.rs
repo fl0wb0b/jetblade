@@ -689,10 +689,17 @@ pub fn showroom() -> World {
     let mut m = Mesh::default();
     let seg = 96;
     for (r0, r1, y0, y1, c, mat) in [
-        (0.0, 5.2, 0.0, 0.0, Vec3::new(0.05, 0.06, 0.065), M_PAINT),
-        (5.2, 5.35, 0.0, 0.0, Vec3::splat(-1.2), M_GLOW),
-        (5.35, 6.4, 0.0, -0.5, Vec3::new(0.16, 0.18, 0.19), M_METAL),
-        (6.4, 60.0, -0.5, -0.5, Vec3::new(0.035, 0.045, 0.05), M_PAINT),
+        (0.0, 5.2, 0.0, 0.0, Vec3::new(0.055, 0.09, 0.145), M_PAINT),
+        (5.2, 5.35, 0.0, 0.0, Vec3::splat(-0.56), M_GLOW),
+        (5.35, 6.4, 0.0, -0.5, Vec3::new(0.05, 0.08, 0.11), M_METAL),
+        (
+            6.4,
+            60.0,
+            -0.5,
+            -0.5,
+            Vec3::new(0.016, 0.029, 0.045),
+            M_PAINT,
+        ),
     ] {
         for j in 0..seg {
             let d = |k: usize| {
@@ -709,12 +716,80 @@ pub fn showroom() -> World {
             }
         }
     }
+    hangar_details(&mut m);
     let mut l = look(Env::Night);
-    l.sky_gain = 0.8;
+    l.sky_gain = 0.6;
     l.exposure = 1.0;
-    l.ground = Vec3::new(0.02, 0.03, 0.035);
-    l.acc_a = Vec3::new(1.0, 0.36, 0.08);
-    l.sun = dir(140.0, 35.0);
-    l.sun_col = Vec3::new(4.2, 3.4, 2.6);
+    l.ground = Vec3::new(0.23, 0.31, 0.42);
+    l.acc_a = Vec3::new(0.1, 0.56, 0.95);
+    l.sun = dir(135.0, 52.0);
+    l.sun_col = Vec3::new(3.7, 3.8, 4.1);
     World { solid: m, look: l }
+}
+
+/// Markierungen und Beleuchtung ausschließlich am Präsentationstisch.
+fn hangar_details(m: &mut Mesh) {
+    let rim = Vec3::new(0.08, 0.23, 0.34);
+    let steel = Vec3::new(0.024, 0.042, 0.065);
+    for j in 0..96 {
+        let (s, c) = (TAU * j as f32 / 96.0).sin_cos();
+        let d = Vec3::new(s, 0.0, c);
+        let side = d.cross(Vec3::Y);
+        let long = j % 4 == 0;
+        let edge = |r: f32, t: f32| d * r + side * t + Vec3::Y * 0.018;
+        let inner = if long { 4.58 } else { 4.87 };
+        m.quad(
+            edge(inner, -0.035),
+            edge(inner, 0.035),
+            edge(5.08, 0.035),
+            edge(5.08, -0.035),
+            rim,
+            M_GLOW,
+        );
+        if long {
+            m.oriented_box(
+                d * 5.85 - Vec3::Y * 0.22,
+                side * 0.08,
+                Vec3::Y * 0.06,
+                d * 0.3 + Vec3::Y * 0.14,
+                steel,
+                M_METAL,
+            );
+        }
+    }
+    for i in -6..=6 {
+        let x = i as f32 * 2.4;
+        m.boxed(
+            Vec3::new(x, 1.2, -10.0),
+            Vec3::new(1.17, 1.8, 0.22),
+            steel,
+            M_METAL,
+        );
+        m.boxed(
+            Vec3::new(x, 0.18, -9.7),
+            Vec3::new(1.02, 0.035, 0.04),
+            rim,
+            M_GLOW,
+        );
+        if i % 2 != 0 {
+            m.boxed(
+                Vec3::new(x, 1.6, -9.5),
+                Vec3::new(0.19, 2.2, 0.3),
+                steel,
+                M_PAINT,
+            );
+            m.boxed(
+                Vec3::new(x, 1.6, -9.18),
+                Vec3::new(0.04, 1.63, 0.04),
+                rim,
+                M_GLOW,
+            );
+        }
+        m.boxed(
+            Vec3::new(x, -0.495, -7.9),
+            Vec3::new(1.04, 0.006, 0.04),
+            rim,
+            M_GLOW,
+        );
+    }
 }
