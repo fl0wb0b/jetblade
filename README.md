@@ -42,6 +42,10 @@ Im Hangar wählst du Pilot und Gleiter. Der Tuningregler gewichtet Beschleunigun
 
 ![Alle 30 Gleiter](docs/gleiter.jpg)
 
+![Die zwölf Strecken](docs/strecken.jpg)
+
+![Start und Rennen](docs/rennen.jpg)
+
 | Cup | Reihenfolge der zwölf festen Strecken |
 |---|---|
 | Kiesel-Cup | Weite See · Lagunenring · Zunderschleife · Dockfieber |
