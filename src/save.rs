@@ -50,11 +50,12 @@ pub enum HudStyle {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "StoredHud")]
 pub struct HudSettings {
     pub style: HudStyle,
     pub size: u8,
-    pub opacity: u8,
+    pub background_opacity: u8,
+    pub text_opacity: u8,
     pub minimap: bool,
     pub messages: bool,
     pub animations: bool,
@@ -64,8 +65,9 @@ impl Default for HudSettings {
     fn default() -> Self {
         Self {
             style: HudStyle::Modern,
-            size: 100,
-            opacity: 100,
+            size: 80,
+            background_opacity: 50,
+            text_opacity: 100,
             minimap: true,
             messages: true,
             animations: true,
@@ -75,11 +77,43 @@ impl Default for HudSettings {
 
 impl HudSettings {
     pub const SIZE: (u8, u8) = (80, 120);
-    pub const OPACITY: (u8, u8) = (50, 100);
+    pub const BACKGROUND: (u8, u8) = (0, 100);
+    pub const TEXT: (u8, u8) = (50, 100);
+}
 
-    pub fn normalize(&mut self) {
-        self.size = self.size.clamp(Self::SIZE.0, Self::SIZE.1);
-        self.opacity = self.opacity.clamp(Self::OPACITY.0, Self::OPACITY.1);
+// Ein alter Regler beeinflusst nur die Flächen. Ausdrücklich gespeicherte
+// neue Felder haben auch bei gemischten Dateien Vorrang.
+#[derive(Deserialize)]
+struct StoredHud {
+    style: Option<HudStyle>,
+    size: Option<i64>,
+    opacity: Option<i64>,
+    background_opacity: Option<i64>,
+    text_opacity: Option<i64>,
+    minimap: Option<bool>,
+    messages: Option<bool>,
+    animations: Option<bool>,
+}
+
+impl From<StoredHud> for HudSettings {
+    fn from(hud: StoredHud) -> Self {
+        let d = Self::default();
+        let limit = |v: Option<i64>, fallback: u8, (min, max): (u8, u8)| {
+            v.map_or(fallback, |x| x.clamp(min.into(), max.into()) as u8)
+        };
+        Self {
+            style: hud.style.unwrap_or(d.style),
+            size: limit(hud.size, d.size, Self::SIZE),
+            background_opacity: limit(
+                hud.background_opacity.or(hud.opacity),
+                d.background_opacity,
+                Self::BACKGROUND,
+            ),
+            text_opacity: limit(hud.text_opacity, d.text_opacity, Self::TEXT),
+            minimap: hud.minimap.unwrap_or(d.minimap),
+            messages: hud.messages.unwrap_or(d.messages),
+            animations: hud.animations.unwrap_or(d.animations),
+        }
     }
 }
 
@@ -129,7 +163,6 @@ impl Save {
         for c in &mut s.craft {
             *c = (*c).min(29);
         }
-        s.hud.normalize();
         s.level = s.level.min(2);
         s.quality = s.quality.min(2);
         s.style = s.style.min(3);
@@ -179,6 +212,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hud_defaults_and_migration_keep_progress() {
+        let d = Save::default().hud;
+        assert_eq!((d.style, d.size, d.background_opacity, d.text_opacity), (HudStyle::Modern, 80, 50, 100));
+        let old = r#"{
+            "music":0.21, "fullscreen":true, "cups":{"Cup":3},
+            "hud":{"size":117,"opacity":63,"style":"classic","minimap":false,"messages":false,"animations":false},
+            "records":{"Weite See II":{"race":82.0,"lap":25.0,"time_trial":79.5,"ghost":[[1,2,3,4],[5,6,7,8]]}}
+        }"#;
+        let save: Save = serde_json::from_str(old).unwrap();
+        let h = save.hud;
+        assert_eq!((h.style, h.size, h.background_opacity, h.text_opacity), (HudStyle::Classic, 117, 63, 100));
+        assert!(!h.minimap && !h.messages && !h.animations);
+        let data = serde_json::to_value(&save).unwrap();
+        assert!(data["hud"].get("opacity").is_none());
+        let again: Save = serde_json::from_value(data).unwrap();
+        let r = &again.records["Weite See II"];
+        assert_eq!(again.hud, h);
+        assert_eq!((r.race, r.lap, r.time_trial), (Some(82.), Some(25.), Some(79.5)));
+        assert_eq!(r.ghost[1], [5., 6., 7., 8.]);
+        assert_eq!((again.music, again.fullscreen, again.cups["Cup"]), (0.21, true, 3));
+    }
+
+    #[test]
+    fn mixed_hud_fields_prefer_explicit_values_and_clamp() {
+        let h: HudSettings = serde_json::from_str(
+            r#"{"opacity":77,"background_opacity":0,"text_opacity":-10,"size":500}"#,
+        ).unwrap();
+        assert_eq!((h.background_opacity, h.text_opacity, h.size), (0, 50, 120));
+        let h: HudSettings = serde_json::from_str(
+            r#"{"background_opacity":300,"text_opacity":150}"#,
+        ).unwrap();
+        assert_eq!((h.background_opacity, h.text_opacity, h.size), (100, 100, 80));
+    }
+
+    #[test]
     fn exact_time_trial_record_is_independent_of_race_and_ghost_length() {
         let ghost = vec![[0.0; 4]; 3000];
         let mut r = Record { race: Some(87.0), ..Default::default() };
@@ -208,7 +276,8 @@ mod tests {
         write_atomic(&path, &s).unwrap();
         s.reduced_motion = true;
         s.hud.style = HudStyle::Minimal;
-        s.hud.opacity = 67;
+        s.hud.background_opacity = 0;
+        s.hud.text_opacity = 67;
         s.hud.size = 107;
         s.hud.minimap = false;
         write_atomic(&path, &s).unwrap();

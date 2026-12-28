@@ -49,6 +49,17 @@ impl App {
         }
     }
 
+    // Beim Verlassen von Klassisch die Anzeigen aus dem pausierten Zustand
+    // initialisieren, ohne ältere Meldungen nachträglich auszulösen.
+    pub(super) fn sync_hud(&mut self) {
+        let Some(r) = &self.race else { return };
+        for h in 0..self.cams.len().min(2) {
+            let mut player = Player::default();
+            player.update(&r.ships[self.me(h)], r.mode, r.time);
+            self.dashboard.players[h] = player;
+        }
+    }
+
     pub(super) fn update_hud(&mut self) {
         if self.save.hud.style == HudStyle::Classic {
             return;
@@ -86,8 +97,18 @@ impl App {
         let Some(r) = &self.race else { return };
         let cfg = self.save.hud;
         let split = self.cams.len() == 2;
-        let mut p = k.p.with_clip_rect(full);
-        p.set_opacity(cfg.opacity as f32 / 100.0);
+        // Im Optionsmenü bleibt rechts Platz für die Vorschau. Die linke
+        // Hälfte und Meldungen würden Titel, Regler und Fußzeile überlagern.
+        let preview = self.screen == super::Screen::Options;
+        let clip = if preview {
+            Rect::from_min_max(pos2(full.center().x, full.top()), full.max)
+        } else {
+            full
+        };
+        let p = k.p.with_clip_rect(clip);
+        let mut letters = p.clone();
+        letters.multiply_opacity(cfg.text_opacity as f32 / 100.0);
+        let background = cfg.background_opacity as f32 / 100.0;
         let dims = Layout::new(full, split, cfg.size);
         let k = Ink {
             p: &p,
@@ -99,18 +120,32 @@ impl App {
                 dims.z
             },
         };
+        let text = Ink {
+            p: &letters,
+            k: k.k,
+        };
         if cfg.style == HudStyle::Classic {
-            self.classic_hud(&k, full, h);
+            self.classic_hud(&text, &k, full, h, background);
         } else {
             let s = &r.ships[self.me(h)];
             let minimal = cfg.style == HudStyle::Minimal;
             let panel = Panel {
                 k: &k,
+                labels: Labels {
+                    ink: &k,
+                    opacity: letters.opacity(),
+                },
+                background,
                 dim: dims,
                 minimal,
                 animated: cfg.animations,
             };
             let state = &self.dashboard.players[h];
+            panel.timing(r, s);
+            panel.speed(r, s, state);
+            if preview {
+                return;
+            }
             let ghost = self
                 .ghost
                 .as_ref()
@@ -139,16 +174,16 @@ impl App {
                 );
                 panel.text(247., 135., Align2::RIGHT_CENTER, &time(best), 21., PAPER);
             }
-            panel.timing(r, s);
             panel.power(r, s, state);
-            panel.speed(r, s, state);
             if cfg.minimap {
                 let rect = panel.map_box();
                 let ghost = ghost_sample(ghost, r.time).map(|p| p[0]);
-                self.dashboard.maps[h].draw(&k, rect, r, h, ghost);
+                self.dashboard.maps[h].draw(panel.labels, rect, r, h, ghost);
             }
         }
-        self.countdown(&k, full, h);
+        if !preview {
+            self.countdown(&text, &k, full, h);
+        }
     }
 }
 
@@ -187,10 +222,12 @@ impl Layout {
 }
 
 const NIGHT: Color32 = Color32::from_rgb(8, 21, 30);
-const STEEL: Color32 = Color32::from_rgb(178, 200, 209);
+const STEEL: Color32 = Color32::from_rgb(210, 224, 230);
 
 struct Panel<'a> {
     k: &'a Ink<'a>,
+    labels: Labels<'a>,
+    background: f32,
     dim: Layout,
     minimal: bool,
     animated: bool,
@@ -200,17 +237,61 @@ fn lap_time(s: &Ship, now: f32) -> Option<f32> {
     (s.lap_start >= 0.0 && s.active() && s.finish.is_none()).then(|| (now - s.lap_start).max(0.0))
 }
 
-fn reading(k: &Ink, at: Pos2, align: Align2, text: &str, size: f32, color: Color32) {
-    k.p.text(at, align, text, font(W::Bold, size * k.k), color);
+// Ein Layout, auch für den Saum. Die Deckkraft pro TextShape vermeidet
+// Kopien der Glyphen beim Verschieben des Schriftreglers.
+#[derive(Clone, Copy)]
+struct Labels<'a> {
+    ink: &'a Ink<'a>,
+    opacity: f32,
+}
+
+impl Labels<'_> {
+    fn draw(self, at: Pos2, align: Align2, text: &str, weight: W, size: f32, color: Color32) {
+        let k = self.ink;
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            text,
+            0.,
+            egui::TextFormat {
+                font_id: font(weight, size * k.k),
+                italics: weight == W::Black,
+                color,
+                ..Default::default()
+            },
+        );
+        let g = k.p.layout_job(job);
+        let pos = align.anchor_size(at, g.size()).min;
+        let offset = egui::Vec2::splat((size * k.k * 0.027).max(1.0));
+        let shadow = a(NIGHT, 0.86);
+        let glyphs = |p, c| {
+            egui::Shape::Text(
+                egui::epaint::TextShape::new(p, g.clone(), c)
+                    .with_override_text_color(c)
+                    .with_opacity_factor(self.opacity),
+            )
+        };
+        k.p.extend([
+            glyphs(pos - offset, shadow),
+            glyphs(pos + offset, shadow),
+            glyphs(pos, color),
+        ]);
+    }
 }
 
 impl Panel<'_> {
     fn text(&self, x: f32, y: f32, align: Align2, text: &str, size: f32, color: Color32) {
-        reading(self.k, self.dim.at(x, y), align, text, size, color);
+        self.labels
+            .draw(self.dim.at(x, y), align, text, W::Bold, size, color);
     }
 
     // Abgeschrägte Außenkanten, flache Innenseite für die Daten.
     fn plate(&self, rect: Rect, cut: f32, color: Color32) {
+        if self.background > 0.0 {
+            self.gauge(rect, cut, a(color, self.background));
+        }
+    }
+
+    fn gauge(&self, rect: Rect, cut: f32, color: Color32) {
         let d = vec2((cut * self.dim.z).min(rect.width() * 0.45), 0.);
         self.k.p.add(egui::Shape::convex_polygon(
             vec![
@@ -262,7 +343,7 @@ impl Panel<'_> {
                 ),
                 None => ("–".into(), PAPER),
             };
-            k.slant(
+            self.labels.draw(
                 d.at(54., cy + 9.),
                 Align2::LEFT_CENTER,
                 &label,
@@ -280,7 +361,7 @@ impl Panel<'_> {
                 PAPER
             };
             let size = if compact { 58. } else { 75. };
-            k.slant(
+            self.labels.draw(
                 d.at(47., cy + place_flash * 3.),
                 Align2::LEFT_CENTER,
                 &format!("{value:02}"),
@@ -385,7 +466,7 @@ impl Panel<'_> {
             19.,
             STEEL,
         );
-        self.k.slant(
+        self.labels.draw(
             d.at(-55., 48.),
             Align2::RIGHT_CENTER,
             &time(clock),
@@ -458,7 +539,7 @@ impl Panel<'_> {
         } else {
             0.
         };
-        self.k.slant(
+        self.labels.draw(
             d.at(-124., cy),
             Align2::RIGHT_CENTER,
             &thousands(s.kmh().round() as u32),
@@ -483,6 +564,16 @@ impl Panel<'_> {
             self.text(-40., -height - 38., Align2::RIGHT_CENTER, label, 21., col);
         }
         let step = (width - 64.) / 22.;
+        self.gauge(
+            d.rect(edge + 14., -41., width - 61., 14.),
+            3.,
+            a(NIGHT, 0.84),
+        );
+        // Alle Segmente in einem Mesh statt 22 einzelner Polygonpfade.
+        let mut segments = egui::Mesh::default();
+        segments.reserve_vertices(22 * 4);
+        segments.reserve_triangles(22 * 2);
+        let cut = vec2(2.4 * d.z, 0.);
         for i in 0..22 {
             let x = edge + 16. + step * i as f32;
             let level = (fraction * 22. - i as f32).clamp(0., 1.);
@@ -494,8 +585,20 @@ impl Panel<'_> {
                 accent
             };
             let bar = d.rect(x, -39., step - 1., 10.);
-            self.plate(bar, 2.4, a(c, 0.18 + 0.82 * level));
+            let fill = a(c, 0.18 + 0.82 * level);
+            let first = segments.vertices.len() as u32;
+            for p in [
+                bar.left_top() + cut,
+                bar.right_top(),
+                bar.right_bottom() - cut,
+                bar.left_bottom(),
+            ] {
+                segments.colored_vertex(p, fill);
+            }
+            segments.add_triangle(first, first + 1, first + 2);
+            segments.add_triangle(first, first + 2, first + 3);
         }
+        self.k.p.add(segments);
     }
 
     fn power(&self, r: &Race, s: &Ship, state: &Player) {
@@ -518,7 +621,11 @@ impl Panel<'_> {
         };
         let y = if compact { -95. } else { -108. };
         self.plate(d.rect(20., y, w, -20. - y), 16., a(NIGHT, 0.9));
-        self.plate(d.rect(20., y, w, 3. + pulse * 3.), 1., c);
+        if low {
+            self.gauge(d.rect(20., y, w, 3. + pulse * 3.), 1., c);
+        } else {
+            self.plate(d.rect(20., y, w, 3.), 1., c);
+        }
         let delta = if self.animated && r.time - state.energy_at < 0.48 {
             state.energy_delta
         } else {
@@ -551,7 +658,7 @@ impl Panel<'_> {
             Boost::Off => ("–", STEEL),
         };
         self.text(w - 76., y + 26., Align2::RIGHT_CENTER, status, 19., color);
-        self.k.slant(
+        self.labels.draw(
             d.at(w - 10., y + 25.),
             Align2::RIGHT_CENTER,
             &format!("{e:.0}"),
@@ -560,7 +667,7 @@ impl Panel<'_> {
             c,
         );
         let rail = d.rect(40., -49., w - 40., 16.);
-        self.plate(rail, 4., a(STEEL, 0.25));
+        self.gauge(rail.expand(1.8 * d.z), 4., a(NIGHT, 0.84));
         let fill = |level: f32| {
             Rect::from_min_size(
                 rail.min,
@@ -568,11 +675,11 @@ impl Panel<'_> {
             )
         };
         if delta < 0. {
-            self.plate(fill(e - delta), 4., a(RED, 0.72));
+            self.gauge(fill(e - delta), 4., a(RED, 0.72));
         }
         if e > 0. {
             let value = fill(e);
-            self.plate(
+            self.gauge(
                 value,
                 (value.width() / d.z * 0.4).min(4.),
                 if delta > 0. { PAPER } else { c },
@@ -621,10 +728,10 @@ impl Panel<'_> {
                 0.
             };
             let bar = d.rect(151., y - 24., w - 157., 8. + 2. * flash);
-            self.plate(bar, 2., a(STEEL, 0.28));
+            self.gauge(bar.expand(1.8 * d.z), 2., a(NIGHT, 0.84));
             if charge > 0.0 {
                 let len = bar.width() * charge;
-                self.plate(
+                self.gauge(
                     Rect::from_min_size(bar.min, vec2(len, bar.height())),
                     2f32.min(len / d.z * 0.4),
                     color,
@@ -656,12 +763,17 @@ impl Panel<'_> {
     }
 }
 
-pub(super) fn message(k: &Ink, full: Rect, n: &Note, opacity: f32) {
-    let mut painter = k.p.clone();
-    painter.multiply_opacity(opacity);
-    let k = Ink {
-        p: &painter,
-        k: k.k,
+pub(super) fn message(
+    k: &Ink,
+    graphics: &Ink,
+    full: Rect,
+    n: &Note,
+    opacity: f32,
+    background: f32,
+) {
+    let labels = Labels {
+        ink: graphics,
+        opacity: opacity * k.p.opacity(),
     };
     let center = pos2(full.center().x, full.top() + 66. * k.k);
     let w = (k
@@ -671,8 +783,10 @@ pub(super) fn message(k: &Ink, full: Rect, n: &Note, opacity: f32) {
         .min(full.width() * 0.39);
     let sub = !n.sub.is_empty();
     let rect = Rect::from_center_size(center, vec2(w, if sub { 70. } else { 47. } * k.k));
-    k.skew(rect, a(NIGHT, 0.9));
-    k.slant(
+    if background > 0.0 {
+        graphics.skew(rect, a(NIGHT, 0.9 * opacity * background));
+    }
+    labels.draw(
         center - vec2(0., if sub { 12. * k.k } else { 0. }),
         Align2::CENTER_CENTER,
         &n.text,
@@ -681,11 +795,11 @@ pub(super) fn message(k: &Ink, full: Rect, n: &Note, opacity: f32) {
         n.col,
     );
     if sub {
-        reading(
-            &k,
+        labels.draw(
             center + vec2(0., 16. * k.k),
             Align2::CENTER_CENTER,
             &n.sub,
+            W::Bold,
             21.,
             PAPER,
         );

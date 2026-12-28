@@ -29,11 +29,10 @@ fn old_partial_and_out_of_range_settings() {
     assert_eq!(old.hud.style, HudStyle::Modern);
     assert!(old.reduced_motion);
     assert_eq!(old.records["Test"].lap, Some(61.0));
-    let mut saved: Save =
+    let saved: Save =
         serde_json::from_str(r#"{"hud":{"style":"future","size":12,"opacity":230}}"#).unwrap();
-    saved.hud.normalize();
     assert_eq!(saved.hud.size, 80);
-    assert_eq!(saved.hud.opacity, 100);
+    assert_eq!(saved.hud.background_opacity, 100);
     assert_eq!(saved.hud.style, HudStyle::Modern);
     assert!(saved.hud.messages);
 }
@@ -220,6 +219,11 @@ fn labels_and_speed_fit_each_viewport_with_identical_craft() {
                             };
                             let panel = Panel {
                                 k: &k,
+                                labels: Labels {
+                                    ink: &k,
+                                    opacity: 1.,
+                                },
+                                background: 0.5,
                                 dim: d,
                                 minimal: false,
                                 animated: true,
@@ -253,4 +257,60 @@ fn labels_and_speed_fit_each_viewport_with_identical_craft() {
             }
         }
     }
+}
+
+#[test]
+fn opacity_layers_keep_gauges_and_scale_only_letters() {
+    let ctx = egui::Context::default();
+    fonts(&ctx);
+    let r = race(Mode::Single, 1);
+    let mut player = Player::default();
+    player.update(&r.ships[0], r.mode, r.time);
+    let full = Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.));
+    let render = |background, opacity| {
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(full),
+                ..Default::default()
+            },
+            |ui| {
+                let p = ui.ctx().layer_painter(egui::LayerId::background());
+                let k = Ink { p: &p, k: 0.8 };
+                let panel = Panel {
+                    k: &k,
+                    labels: Labels { ink: &k, opacity },
+                    background,
+                    dim: Layout::new(full, false, 80),
+                    minimal: false,
+                    animated: true,
+                };
+                panel.power(&r, &r.ships[0], &player);
+                panel.speed(&r, &r.ships[0], &player);
+                panel.map_box();
+            },
+        );
+        let mut text = Vec::new();
+        let mut graphics = Vec::new();
+        let mut segments = 0;
+        for s in out.shapes {
+            match s.shape {
+                egui::Shape::Text(t) => {
+                    assert_eq!(t.opacity_factor, opacity);
+                    text.push(t.galley.text().to_owned());
+                }
+                egui::Shape::Path(p) => graphics.push(p.fill),
+                egui::Shape::Mesh(m) => segments += m.indices.len() / 6,
+                _ => {}
+            }
+        }
+        assert!(text.iter().any(|s| s == "ENERGIE"));
+        assert!(graphics.contains(&MINT));
+        assert_eq!(segments, 22);
+        (text, graphics)
+    };
+    let clear = render(0., 1.);
+    assert_eq!(clear, render(0., 0.5));
+    let opaque = render(1., 1.);
+    assert_eq!(clear.0, opaque.0);
+    assert!(opaque.1.len() > clear.1.len());
 }

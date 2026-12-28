@@ -18,18 +18,20 @@ fn button(x: f32, y: f32, pressed: bool) -> Event {
 }
 
 impl Menu {
-    fn frame(&mut self, events: Vec<Event>, nav: Nav) {
+    fn frame(&mut self, events: Vec<Event>, nav: Nav) -> bool {
         let rows = std::array::from_fn(|i| Row::new(Pos2::ZERO, 1.0, i));
         let raw = egui::RawInput {
             events,
             ..Default::default()
         };
+        let mut back = false;
         let _ = self.ctx.run_ui(raw, |ui| {
-            ui.input(|i| {
+            back = ui.input(|i| {
                 self.state
                     .input(&rows, &mut self.sel, &mut self.save, i, nav)
             });
         });
+        back
     }
 
     fn click(&mut self, x: f32, y: f32) {
@@ -296,8 +298,10 @@ fn hud_page_reuses_controls_without_touching_audio() {
     m.click(628., 242.);
     assert_eq!(m.save.hud.size, 120);
     m.click(524., 314.);
-    assert_eq!(m.save.hud.opacity, 75);
-    for y in [386., 458., 530.] {
+    assert_eq!(m.save.hud.background_opacity, 50);
+    m.click(524., 386.);
+    assert_eq!(m.save.hud.text_opacity, 75);
+    for y in [458., 530., 602.] {
         m.click(736., y);
     }
     let hud = m.save.hud;
@@ -319,6 +323,7 @@ fn hud_page_reuses_controls_without_touching_audio() {
 #[test]
 fn hud_drag_locks_page_and_respects_limits() {
     let mut m = Menu::default();
+    m.save.hud.size = 100;
     let tab = Nav {
         tab: true,
         ..Default::default()
@@ -326,10 +331,10 @@ fn hud_drag_locks_page_and_respects_limits() {
     m.frame(vec![], tab);
     m.frame(vec![button(524., 314., true)], Nav::default());
     m.frame(vec![Event::PointerMoved(pos2(-100., 71.))], tab);
-    assert_eq!(m.save.hud.opacity, 50);
+    assert_eq!(m.save.hud.background_opacity, 0);
     assert!(m.state.hud_page && m.state.dirty);
     m.frame(vec![button(900., 71., false)], Nav::default());
-    assert_eq!(m.save.hud.opacity, 100);
+    assert_eq!(m.save.hud.background_opacity, 100);
     assert!(m.state.held.is_none());
     m.frame(
         vec![],
@@ -348,4 +353,66 @@ fn hud_drag_locks_page_and_respects_limits() {
     assert_eq!(m.save.hud.size, 95);
     m.click(550., 71.);
     assert!(!m.state.hud_page);
+}
+
+#[test]
+fn back_button_requires_matching_release_on_both_pages() {
+    let mut m = Menu::default();
+    for hud in [false, true] {
+        m.state.hud_page = hud;
+        assert!(!m.frame(vec![button(710., 690., true)], Nav::default()));
+        assert!(!m.frame(vec![button(420., 314., false)], Nav::default()));
+        assert!(!m.frame(vec![button(420., 314., true)], Nav::default()));
+        assert!(!m.frame(vec![button(710., 690., false)], Nav::default()));
+        assert!(m.frame(
+            vec![button(710., 690., true), button(710., 690., false)],
+            Nav::default()
+        ));
+        assert!(m.state.held.is_none());
+    }
+}
+
+#[test]
+fn gamepad_pages_sliders_and_back() {
+    use gilrs::Button::*;
+    let mut m = Menu::default();
+    let nav = |b| {
+        let mut n = Nav::default();
+        n.pad(b);
+        n
+    };
+    assert!(nav(Start).start);
+    for b in [North, DPadDown, DPadDown, DPadLeft, DPadDown, DPadLeft] {
+        assert!(!m.frame(vec![], nav(b)));
+    }
+    assert!(m.state.hud_page);
+    assert_eq!(
+        (m.save.hud.background_opacity, m.save.hud.text_opacity),
+        (45, 95)
+    );
+    m.frame(vec![], nav(South));
+    assert_eq!(m.save.hud.text_opacity, 100);
+    assert!(m.frame(vec![], nav(East)));
+}
+
+#[test]
+fn independent_hud_sliders_clamp_and_round() {
+    let mut m = Menu::default();
+    m.click(720., 71.);
+    for (x, y, bg, fg) in [
+        (420., 314., 0, 100),
+        (420., 386., 0, 50),
+        (625., 314., 100, 50),
+        (524., 386., 100, 75),
+        (380., 314., 95, 75),
+        (756., 386., 95, 80),
+    ] {
+        m.click(x, y);
+        assert_eq!(
+            (m.save.hud.background_opacity, m.save.hud.text_opacity),
+            (bg, fg)
+        );
+    }
+    assert_eq!(m.save.hud.size, 80);
+    assert_eq!((m.save.music, m.save.sfx), (0.6, 0.8));
 }

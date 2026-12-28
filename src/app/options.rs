@@ -21,7 +21,8 @@ enum Setting {
     Motion,
     Design,
     Size,
-    Opacity,
+    Background,
+    Text,
     Map,
     Messages,
     Animations,
@@ -38,10 +39,11 @@ const ROWS: [(Setting, &str); 7] = [
     (Motion, "Kameraeffekte"),
 ];
 
-const HUD_ROWS: [(Setting, &str); 6] = [
+const HUD_ROWS: [(Setting, &str); 7] = [
     (Design, "HUD-Stil"),
     (Size, "HUD-Größe"),
-    (Opacity, "HUD-Deckkraft"),
+    (Background, "HUD-Hintergrund"),
+    (Text, "HUD-Schrift"),
     (Map, "Minimap"),
     (Messages, "Rennmeldungen"),
     (Animations, "HUD-Animationen"),
@@ -69,7 +71,7 @@ enum Value {
 impl Setting {
     fn value(self, save: &Save) -> Value {
         match self {
-            Music | Effects | Size | Opacity => {
+            Music | Effects | Size | Background | Text => {
                 let (v, min, max) = self.range(save);
                 Value::Slider(v, (v - min) as f32 / (max - min) as f32)
             }
@@ -112,7 +114,8 @@ impl Setting {
             Music => (percent(save.music) as u8, (0, 100)),
             Effects => (percent(save.sfx) as u8, (0, 100)),
             Size => (save.hud.size, HudSettings::SIZE),
-            Opacity => (save.hud.opacity, HudSettings::OPACITY),
+            Background => (save.hud.background_opacity, HudSettings::BACKGROUND),
+            Text => (save.hud.text_opacity, HudSettings::TEXT),
             _ => unreachable!("Nur für Schieberegler"),
         };
         (value.into(), min.into(), max.into())
@@ -132,7 +135,8 @@ impl Setting {
                 return std::mem::replace(v, next) != next;
             }
             Size => save.hud.size = value as u8,
-            Opacity => save.hud.opacity = value as u8,
+            Background => save.hud.background_opacity = value as u8,
+            Text => save.hud.text_opacity = value as u8,
             _ => unreachable!(),
         }
         old != value
@@ -142,7 +146,7 @@ impl Setting {
         let cycle =
             |i: usize, count: usize| (i as i32 + direction).rem_euclid(count as i32) as usize;
         match self {
-            Music | Effects | Size | Opacity => {
+            Music | Effects | Size | Background | Text => {
                 return self.set(save, self.range(save).0 + direction * 5);
             }
             Design => save.hud.style = DESIGNS[cycle(design_index(&save.hud), DESIGNS.len())].0,
@@ -166,6 +170,7 @@ enum Control {
     Slider,
     Switch,
     Page(bool),
+    Back,
 }
 
 #[derive(Clone, Copy)]
@@ -202,6 +207,11 @@ impl Row {
         )
     }
 
+    fn back(self) -> Rect {
+        let z = self.area.height() / 60.0;
+        Rect::from_min_size(self.area.min + vec2(596., 529.) * z, vec2(155., 48.) * z)
+    }
+
     fn hit(self, setting: Setting, p: Pos2) -> Option<Control> {
         if matches!(setting, Fullscreen | Motion | Map | Messages | Animations) {
             return skew_contains(self.switch, p).then_some(Control::Switch);
@@ -210,7 +220,9 @@ impl Row {
             Some(Control::Less)
         } else if skew_contains(self.more, p) {
             Some(Control::More)
-        } else if matches!(setting, Music | Effects | Size | Opacity) && self.slider.contains(p) {
+        } else if matches!(setting, Music | Effects | Size | Background | Text)
+            && self.slider.contains(p)
+        {
             Some(Control::Slider)
         } else {
             None
@@ -284,11 +296,15 @@ impl Interaction {
         save: &mut Save,
         i: &InputState,
         n: Nav,
-    ) {
+    ) -> bool {
         self.block_click = i.pointer.primary_down();
-        if !i.focused || n.back || i.events.contains(&Event::WindowFocused(false)) {
+        if !i.focused || i.events.contains(&Event::WindowFocused(false)) {
             self.held = None;
-            return;
+            return false;
+        }
+        if n.back {
+            self.held = None;
+            return true;
         }
         if n.tab
             && self.held.is_none()
@@ -297,7 +313,7 @@ impl Interaction {
         {
             self.hud_page = !self.hud_page;
             *sel = 0;
-            return;
+            return false;
         }
         let items = self.items();
         let rows = &rows[..items.len()];
@@ -311,6 +327,10 @@ impl Interaction {
                     ..
                 } => {
                     mouse = true;
+                    if self.held.is_none() && skew_contains(rows[0].back(), pos) {
+                        self.held = Some(Control::Back);
+                        continue;
+                    }
                     if self.held.is_none()
                         && let Some(hud) = [false, true]
                             .into_iter()
@@ -336,12 +356,15 @@ impl Interaction {
                 } => {
                     mouse = true;
                     if let Some(key) = self.held.take() {
+                        if key == Control::Back {
+                            return skew_contains(rows[0].back(), pos);
+                        }
                         if let Control::Page(hud) = key {
                             if skew_contains(rows[0].tab(hud), pos) {
                                 self.hud_page = hud;
                                 *sel = 0;
                             }
-                            return;
+                            return false;
                         }
                         let setting = items[*sel].0;
                         if key == Control::Slider {
@@ -367,7 +390,7 @@ impl Interaction {
             self.held = None;
         }
         if mouse {
-            return;
+            return false;
         }
         if n.dy != 0 {
             *sel = (*sel as i32 + n.dy.signum()).rem_euclid(items.len() as i32) as usize;
@@ -383,6 +406,7 @@ impl Interaction {
         {
             *sel = index;
         }
+        false
     }
 
     fn slide(&mut self, save: &mut Save, setting: Setting, row: Row, x: f32) {
@@ -400,11 +424,26 @@ impl App {
         let fullscreen = self.save.fullscreen;
         let selected = self.sel;
         let old_page = self.options.hud_page;
-        let pointer = ctx.input(|i| {
-            self.options
+        let camera = (self.save.cam, self.save.reduced_motion);
+        let style = self.save.hud.style;
+        let (pointer, back) = ctx.input(|i| {
+            let back = self
+                .options
                 .input(&rows, &mut self.sel, &mut self.save, i, n);
-            i.pointer.hover_pos().filter(|_| i.focused)
+            (i.pointer.hover_pos().filter(|_| i.focused), back)
         });
+        if self.paused {
+            if camera != (self.save.cam, self.save.reduced_motion) {
+                self.cams.iter_mut().for_each(|c| c.fresh = true);
+                self.cameras(0.0);
+            }
+            if style == HudStyle::Classic && style != self.save.hud.style {
+                self.sync_hud();
+            }
+            if !self.save.hud.messages {
+                self.notes = [None, None];
+            }
+        }
         if before != (self.save.music, self.save.sfx) {
             self.audio.volumes(self.save.music, self.save.sfx);
         }
@@ -427,10 +466,13 @@ impl App {
             58.0,
             PAPER,
         );
-        for (hud, label) in [(false, "Spiel"), (true, "Renn-HUD")] {
-            let r = rows[0].tab(hud);
+        for (control, label, r) in [
+            (Control::Page(false), "Spiel", rows[0].tab(false)),
+            (Control::Page(true), "Renn-HUD", rows[0].tab(true)),
+            (Control::Back, "Zurück", rows[0].back()),
+        ] {
             let hot = pointer.is_some_and(|p| skew_contains(r, p))
-                && (self.options.held.is_none() || self.options.held == Some(Control::Page(hud)));
+                && (self.options.held.is_none() || self.options.held == Some(control));
             if hot {
                 ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -438,7 +480,7 @@ impl App {
                 GOLD
             } else if hot {
                 PAPER
-            } else if self.options.hud_page == hud {
+            } else if control == Control::Page(self.options.hud_page) {
                 RED
             } else {
                 INK
@@ -489,8 +531,13 @@ impl App {
             full,
             "Tab / Y: Seite wechseln     Links/Rechts: ändern     Esc: zurück",
         );
-        if n.back {
-            self.go(Screen::Main);
+        if back {
+            if self.paused {
+                self.go(Screen::Race);
+                self.sel = super::pause::SETTINGS;
+            } else {
+                self.go(Screen::Main);
+            }
         }
     }
 }

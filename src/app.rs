@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 
 mod hud;
 mod options;
+mod pause;
 
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
 const LEVELS: [&str; 3] = ["Novize", "Profi", "Meister"];
@@ -84,6 +85,26 @@ struct Nav {
     start: bool,
 }
 
+impl Nav {
+    fn pad(&mut self, b: gilrs::Button) {
+        use gilrs::Button;
+        match b {
+            Button::South => self.ok = true,
+            Button::Start => {
+                self.ok = true;
+                self.start = true;
+            }
+            Button::East => self.back = true,
+            Button::North => self.tab = true,
+            Button::DPadUp => self.dy = -1,
+            Button::DPadDown => self.dy = 1,
+            Button::DPadLeft => self.dx = -1,
+            Button::DPadRight => self.dx = 1,
+            _ => {}
+        }
+    }
+}
+
 pub struct App {
     gpu: Arc<Mutex<Gpu>>,
     audio: Audio,
@@ -115,6 +136,7 @@ pub struct App {
     lean_tap: [(f32, f32); 2],
     lean_was: [f32; 2],
     pad_actions: [[bool; 2]; 2],
+    held: [pause::Held; 2],
     frame_poses: Vec<Pose>,
     load_error: bool,
     stick_was: (i32, i32),
@@ -213,6 +235,7 @@ impl App {
             lean_tap: [(0.0, -9.0); 2],
             lean_was: [0.0; 2],
             pad_actions: [[false; 2]; 2],
+            held: Default::default(),
             frame_poses: Vec::new(),
             load_error: false,
             stick_was: (0, 0),
@@ -411,6 +434,7 @@ impl App {
     }
 
     fn to_menu(&mut self) {
+        self.paused = false;
         self.demo = true;
         self.cup = None;
         self.auto = false;
@@ -431,7 +455,7 @@ impl App {
         let mut n = ctx.input(|i| {
             self.options.begin_frame(i);
             let change = |key| {
-                if self.screen == Screen::Options {
+                if self.screen == Screen::Options || self.paused {
                     options::pressed(i, key)
                 } else {
                     i.key_pressed(key)
@@ -444,29 +468,16 @@ impl App {
                     - change(Key::A) as i32,
                 dy: p(Key::ArrowDown) + p(Key::S) - p(Key::ArrowUp) - p(Key::W),
                 ok: change(Key::Enter) || change(Key::Space),
-                back: i.key_pressed(Key::Escape) || i.key_pressed(Key::Backspace),
+                back: change(Key::Escape) || change(Key::Backspace),
                 tab: change(Key::Tab),
-                start: i.key_pressed(Key::Escape),
+                start: options::pressed(i, Key::Escape),
             }
         });
         if let Some(g) = &mut self.pads {
-            use gilrs::{Axis, Button, EventType};
+            use gilrs::{Axis, EventType};
             while let Some(e) = g.next_event() {
                 if let EventType::ButtonPressed(b, _) = e.event {
-                    match b {
-                        Button::South => n.ok = true,
-                        Button::Start => {
-                            n.ok = true;
-                            n.start = true;
-                        }
-                        Button::East => n.back = true,
-                        Button::North => n.tab = true,
-                        Button::DPadUp => n.dy = -1,
-                        Button::DPadDown => n.dy = 1,
-                        Button::DPadLeft => n.dx = -1,
-                        Button::DPadRight => n.dx = 1,
-                        _ => {}
-                    }
+                    n.pad(b);
                 }
             }
             let mut st = (0, 0);
@@ -495,6 +506,7 @@ impl App {
         self.lean_was = [0.0; 2];
         self.lean_tap = [(0.0, -9.0); 2];
         self.pad_actions = [[false; 2]; 2];
+        self.held = Default::default();
     }
 
     fn drive_input(&mut self, ctx: &egui::Context) {
@@ -569,11 +581,17 @@ impl App {
                     o.lean += p.is_pressed(Button::RightTrigger) as i32 as f32 - p.is_pressed(Button::LeftTrigger) as i32 as f32;
                 }
             }
+            o.lean = o.lean.clamp(-1.0, 1.0);
+            if self.paused {
+                self.held[h] = pause::Held::capture(o);
+                self.pad_actions[h] = actions;
+                continue;
+            }
+            self.held[h].filter(&mut o);
             // Gamepad-Aktionen genau einmal pro Druck, wie auf der Tastatur.
             o.boost |= actions[0] && !self.pad_actions[h][0];
             o.spin |= actions[1] && !self.pad_actions[h][1];
             self.pad_actions[h] = actions;
-            o.lean = o.lean.clamp(-1.0, 1.0);
             // Zweimal schnell neigen = Rammstoß
             if o.lean != 0.0 && self.lean_was[h] != o.lean {
                 let (d, t) = self.lean_tap[h];
@@ -1041,15 +1059,27 @@ impl App {
 
     // ------------------------------------------------------------ Anzeigen
 
-    fn classic_hud(&self, k: &Ink, full: Rect, h: usize) {
+    fn race_hud(&mut self, k: &Ink, full: Rect) {
+        if self.cams.len() == 2 {
+            let y = full.center().y;
+            let k2 = Ink { p: k.p, k: k.k * 0.66 };
+            self.hud(&k2, Rect::from_min_max(full.min, pos2(full.right(), y - 1.0)), 0);
+            self.hud(&k2, Rect::from_min_max(pos2(full.left(), y + 1.0), full.max), 1);
+            k.p.rect_filled(Rect::from_min_max(pos2(full.left(), y - 2.0), pos2(full.right(), y + 2.0)), 0.0, INK);
+        } else {
+            self.hud(k, full, 0);
+        }
+    }
+
+    fn classic_hud(&self, k: &Ink, graphics: &Ink, full: Rect, h: usize, background: f32) {
         let Some(r) = &self.race else { return };
         let me = &r.ships[self.me(h)];
         let c = &CRAFTS[me.craft];
         let z = k.k;
         let m = 26.0 * z;
         let shade = 120.0 * z;
-        k.fade_y(Rect::from_min_size(full.min, vec2(full.width(), shade)), a(INK, 0.55), a(INK, 0.0));
-        k.fade_y(Rect::from_min_max(pos2(full.left(), full.bottom() - shade), full.max), a(INK, 0.0), a(INK, 0.62));
+        graphics.fade_y(Rect::from_min_size(full.min, vec2(full.width(), shade)), a(INK, 0.55 * background), a(INK, 0.0));
+        graphics.fade_y(Rect::from_min_max(pos2(full.left(), full.bottom() - shade), full.max), a(INK, 0.0), a(INK, 0.62 * background));
         let clock = me.finish.unwrap_or(r.time.max(0.0));
         // Platz
         let tl = full.min + vec2(m, m * 0.6);
@@ -1109,14 +1139,14 @@ impl App {
         let e = me.energy / 100.0;
         let col = if e < 0.25 { RED } else if e < 0.5 { GOLD } else { MINT };
         let bar = Rect::from_min_max(pos2(bl.x, bl.y - 24.0 * z), pos2(bl.x + 330.0 * z, bl.y));
-        k.bar(bar, e, col);
+        graphics.bar(bar, e, col);
         let ready = me.lap > 1;
         k.text(bar.left_top() - vec2(-6.0 * z, 5.0 * z), Align2::LEFT_BOTTOM, "Energie", W::Bold, 23.0, PAPER);
         let (t, tc) = if me.boost_t > 0.0 { ("Boost", RED) } else if me.charge { ("lädt", MINT) } else if me.draft { ("Windschatten", GOLD) } else if ready && me.energy > BOOST_COST + 1.0 { ("Boost bereit", PAPER) } else if ready { ("Boost: Energie fehlt", RED) } else { ("Boost ab Runde 2", DIM) };
         k.text(bar.right_top() - vec2(0.0, 5.0 * z), Align2::RIGHT_BOTTOM, t, W::Medium, 23.0, tc);
         if me.drift > 0.0 && me.finish.is_none() {
             let drift = Rect::from_min_size(bar.left_top() - vec2(0.0, 53.0 * z), vec2(330.0 * z, 7.0 * z));
-            k.bar(drift, (me.drift / 0.4).clamp(0.0, 1.0), if me.drift > 0.4 { GOLD } else { MINT });
+            graphics.bar(drift, (me.drift / 0.4).clamp(0.0, 1.0), if me.drift > 0.4 { GOLD } else { MINT });
             k.text(drift.left_top() - vec2(0.0, 4.0 * z), Align2::LEFT_BOTTOM,
                 if me.drift > 0.4 { "Driftschub: Luftbremse loslassen" } else { "Driftschub lädt" }, W::Medium, 21.0, PAPER);
         }
@@ -1132,8 +1162,8 @@ impl App {
             let f = fit(&self.map, Rect::from_min_size(at, vec2(sz * 1.25, sz)));
             let mut line: Vec<Pos2> = self.map.iter().map(|p| f(*p)).collect();
             line.push(line[0]);
-            k.p.add(egui::Shape::line(line.clone(), Stroke::new(6.0 * z, a(INK, 0.6))));
-            k.p.add(egui::Shape::line(line, Stroke::new(2.4 * z, a(PAPER, 0.85))));
+            graphics.p.add(egui::Shape::line(line.clone(), Stroke::new(6.0 * z, a(INK, 0.6))));
+            graphics.p.add(egui::Shape::line(line, Stroke::new(2.4 * z, a(PAPER, 0.85))));
             for (i, s) in r.ships.iter().enumerate().rev() {
                 if s.state == State::Out {
                     continue;
@@ -1142,20 +1172,20 @@ impl App {
                 let q = f(glam::Vec2::new(q.x, q.z));
                 match s.human {
                     Some(x) => {
-                        k.p.circle(q, 6.0 * z, if x == h { RED } else { MINT }, Stroke::new(2.0 * z, INK));
+                        graphics.p.circle(q, 6.0 * z, if x == h { RED } else { MINT }, Stroke::new(2.0 * z, INK));
                     }
                     None if r.order[0] == i => {
-                        k.p.circle_filled(q, 4.0 * z, GOLD);
+                        graphics.p.circle_filled(q, 4.0 * z, GOLD);
                     }
                     None => {
-                        k.p.circle_filled(q, 2.4 * z, a(PAPER, 0.7));
+                        graphics.p.circle_filled(q, 2.4 * z, a(PAPER, 0.7));
                     }
                 }
             }
         }
     }
 
-    fn countdown(&self, k: &Ink, full: Rect, h: usize) {
+    fn countdown(&self, k: &Ink, graphics: &Ink, full: Rect, h: usize) {
         let Some(r) = &self.race else { return };
         let z = k.k;
         let reduced = !self.save.hud.animations;
@@ -1174,7 +1204,7 @@ impl App {
         } else if self.save.hud.messages && let Some(n) = &self.notes[h] {
             let q = if reduced { 1.0 } else { ((2.4 - n.t) * 2.5).clamp(0.0, 1.0) * (n.t * 8.0).min(1.0) };
             if self.save.hud.style != crate::save::HudStyle::Classic {
-                hud::message(k, full, n, q);
+                hud::message(k, graphics, full, n, q, self.save.hud.background_opacity as f32 / 100.0);
                 return;
             }
             k.slant(mid, Align2::CENTER_CENTER, &n.text, W::Black, 74.0, a(n.col, q));
@@ -1273,6 +1303,14 @@ impl App {
         ];
         let hit = self.list(ctx, k, pos2(x - 14.0 * z, full.top() + 232.0 * z), 380.0, &items, n, 41.0);
         self.main_sel = self.sel;
+        k.text(
+            full.max - vec2(48.0, 26.0) * z,
+            Align2::RIGHT_BOTTOM,
+            concat!("v", env!("CARGO_PKG_VERSION"), env!("JETBLADE_GIT_SUFFIX")),
+            W::Medium,
+            21.0,
+            DIM,
+        );
         k.text(pos2(x + 4.0 * z, full.bottom() - 26.0 * z), Align2::LEFT_BOTTOM, if self.load_error { "Strecke konnte nicht geladen werden – erneut versuchen." } else { info[self.sel] }, W::Medium, 25.0, if self.load_error { RED } else { PAPER });
         if let Some(i) = hit {
             match i {
@@ -1685,31 +1723,6 @@ impl App {
             }
         }
     }
-
-    fn pause(&mut self, ctx: &egui::Context, k: &Ink, full: Rect, n: Nav) {
-        let z = k.k;
-        k.p.rect_filled(full, 0.0, a(INK, 0.7));
-        let x = full.left() + 56.0 * z;
-        k.slant(pos2(x, full.top() + 130.0 * z), Align2::LEFT_TOP, "Pause", W::Black, 96.0, PAPER);
-        let items = ["Weiterfahren", "Neu starten", "Rennen verlassen"].map(String::from);
-        // Im Cup kostet ein Neustart einen Versuch
-        let cup = self.cup.as_ref().map(|c| c.tries);
-        if let Some(t) = cup {
-            k.text(pos2(x, full.top() + 500.0 * z), Align2::LEFT_TOP, &format!("Ein Neustart kostet im Cup einen Versuch. Übrig: {t}"), W::Medium, 26.0, PAPER);
-        }
-        match self.list(ctx, k, pos2(x - 14.0 * z, full.top() + 260.0 * z), 400.0, &items, n, 44.0) {
-            Some(0) => self.paused = false,
-            Some(1) if cup != Some(0) => {
-                if let Some(c) = &mut self.cup {
-                    c.tries -= 1;
-                }
-                self.launch(self.track_id);
-            }
-            Some(2) => self.to_menu(),
-            _ if n.back => self.paused = false,
-            _ => {}
-        }
-    }
 }
 
 fn model(r: Vec3, u: Vec3, f: Vec3, p: Vec3) -> Mat4 {
@@ -1756,7 +1769,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let sim_dt = simulation_delta(ctx.input(|i| i.unstable_dt));
         let dt = sim_dt.clamp(0.0005, 0.1);
-        self.time += dt;
+        if !self.paused {
+            self.time += dt;
+        }
         let full = ctx.content_rect();
         let nav = self.nav(&ctx);
 
@@ -1835,14 +1850,16 @@ impl eframe::App for App {
             self.update_poses();
             if !still {
                 self.trail_update();
+                self.cameras(dt);
+            } else if self.cams.iter().any(|cam| cam.fresh) {
+                self.cameras(0.0);
             }
-            self.cameras(dt);
         }
         self.fade = (self.fade + dt * 2.5).min(1.0);
         // Wetterleuchten
         self.flash = (self.flash - dt * 5.0).max(0.0);
         let storm = self.race.as_ref().is_some_and(|r| r.track.env == Env::Storm);
-        if storm && self.rng.next() < dt * 0.35 {
+        if storm && !self.paused && self.rng.next() < dt * 0.35 {
             self.flash = self.rng.range(0.5, 1.4);
         }
 
@@ -1915,23 +1932,19 @@ impl eframe::App for App {
             Screen::Main => self.menu_main(&ctx, &k, full, nav),
             Screen::Craft(i) => self.menu_craft(&ctx, &k, full, nav, i),
             Screen::Course => self.menu_course(&ctx, &k, full, nav),
-            Screen::Options => self.menu_options(&ctx, &k, full, nav),
+            Screen::Options => {
+                if self.paused {
+                    self.race_hud(&k, full);
+                }
+                self.menu_options(&ctx, &k, full, nav);
+            }
             Screen::Help => self.menu_help(&k, full, nav),
             Screen::Records => self.menu_records(&k, full, nav),
             Screen::Results => self.results(&ctx, &k, full, nav),
             Screen::Race if self.race.is_some() => {
-                if self.cams.len() == 2 {
-                    let y = full.center().y;
-                    let k2 = Ink { p: &p, k: z * 0.66 };
-                    self.hud(&k2, Rect::from_min_max(full.min, pos2(full.right(), y - 1.0)), 0);
-                    self.hud(&k2, Rect::from_min_max(pos2(full.left(), y + 1.0), full.max), 1);
-                    p.rect_filled(Rect::from_min_max(pos2(full.left(), y - 2.0), pos2(full.right(), y + 2.0)), 0.0, INK);
-                } else {
-                    self.hud(&k, full, 0);
-                }
+                self.race_hud(&k, full);
                 if self.paused {
-                    let n = if just_paused { Nav::default() } else { nav };
-                    self.pause(&ctx, &k, full, n);
+                    self.pause(&ctx, &k, full, (!just_paused).then_some(nav));
                 }
             }
             Screen::Race => {}

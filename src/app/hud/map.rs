@@ -2,7 +2,7 @@
 //! sich nur bei einer neuen Strecke oder einer Größenänderung.
 use crate::sim::{Race, State};
 use crate::track::Track;
-use crate::ui::{GOLD, INK, Ink, MINT, PAPER, RED, a};
+use crate::ui::{GOLD, INK, MINT, PAPER, RED, W, a};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use std::sync::Arc;
 
@@ -84,7 +84,15 @@ impl Projection {
 pub(super) struct Map(Option<Projection>);
 
 impl Map {
-    pub fn draw(&mut self, k: &Ink, rect: Rect, r: &Race, player: usize, ghost: Option<f32>) {
+    pub fn draw(
+        &mut self,
+        labels: super::Labels,
+        rect: Rect,
+        r: &Race,
+        player: usize,
+        ghost: Option<f32>,
+    ) {
+        let k = labels.ink;
         let z = k.k;
         let t = &r.track;
         if self.0.as_ref().is_none_or(|q| q.rect != rect) {
@@ -124,12 +132,15 @@ impl Map {
             let sign = if c.x < rect.center().x { 1.0 } else { -1.0 };
             let at = c + vec2(sign * 36., 0.) * z;
             k.p.line_segment([c, at], Stroke::new(z, INK));
-            k.skew(Rect::from_center_size(at, vec2(43., 23.) * z), INK);
-            super::reading(
-                k,
+            k.skew(
+                Rect::from_center_size(at, vec2(43., 23.) * z),
+                a(INK, labels.opacity),
+            );
+            labels.draw(
                 at,
                 egui::Align2::CENTER_CENTER,
                 &format!("×{packed}"),
+                W::Bold,
                 18.,
                 PAPER,
             );
@@ -214,7 +225,17 @@ mod tests {
         let mut render = |race: &Race, rect| {
             let frame = ctx.run_ui(Default::default(), |ui| {
                 let p = ui.ctx().layer_painter(egui::LayerId::background());
-                map.draw(&Ink { p: &p, k: 1. }, rect, race, 0, None);
+                let k = crate::ui::Ink { p: &p, k: 1. };
+                map.draw(
+                    super::super::Labels {
+                        ink: &k,
+                        opacity: 1.0,
+                    },
+                    rect,
+                    race,
+                    0,
+                    None,
+                );
             });
             let projection = map.0.as_ref().unwrap();
             let circles: Vec<_> = frame
