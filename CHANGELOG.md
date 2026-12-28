@@ -1,5 +1,6 @@
 # Jetblade · Unveröffentlicht
 
+- Die KI fährt menschlicher. Sie sucht sich freie Spuren, hält in Kurven Abstand zur Bande, nutzt Windschatten und zündet den Boost auf freier Gerade. Dafür hat jeder Fahrer gute und schlechte Phasen und macht Fehler, auf Novize öfter, auf Meister selten. Das Tempo des Feldes bleibt je Stufe gleich.
 - Alle 30 Gleiter sind neu modelliert: geformte Kufen und Triebwerke statt Quadern, Lufteinlässe, Flügel mit Klappen, Plattenfugen, Kühlschlitze und Startnummern. Jede der sechs Grundformen hat fünf verschiedene Ausstattungen und Lackierungen. Am Fahrverhalten ändert sich nichts.
 - Der Tuning-Regler ist wieder eine echte Wahl. Beschleunigung bringt nach Start, Kurven und Treffern spürbar mehr, Höchsttempo etwas weniger. Die Mittelstellung fährt sich wie bisher. [#14](https://github.com/fl0wb0b/jetblade/issues/14)
 
