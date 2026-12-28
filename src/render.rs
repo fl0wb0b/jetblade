@@ -439,7 +439,13 @@ impl Renderer {
             self.depth.m(gl, "uVP", sm);
             self.depth.m(gl, "uModel", Mat4::IDENTITY);
             Self::draw(gl, mesh);
-            for sh in &s.ships {
+            // Im Hangar besitzt jede Kamera ein eigenes Modell samt Schatten und Licht.
+            let ships = s
+                .ships
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !s.showroom || *i == idx);
+            for (_, sh) in ships.clone() {
                 // Geister und ausgeschiedene Gleiter werfen keinen Schatten.
                 if !sh.visible || sh.hurt < 0.0 {
                     continue;
@@ -472,17 +478,26 @@ impl Renderer {
             self.lit.f(gl, "uLamps", look.lamps);
             self.lit.f(gl, "uGlowGain", 1.0);
             self.lit.f(gl, "uHurt", 0.0);
-            let mut near: Vec<_> = s.glows.iter().collect();
-            near.sort_by(|a, b| a.0.distance_squared(v.focus).total_cmp(&b.0.distance_squared(v.focus)));
+            let mut near: Vec<&(Vec3, f32, Vec3)> = Vec::new();
+            if !s.showroom {
+                near.extend(s.glows.iter());
+                near.sort_by(|a, b| {
+                    a.0.distance_squared(v.focus)
+                        .total_cmp(&b.0.distance_squared(v.focus))
+                });
+            }
             let (mut gp, mut gc) = ([0.0f32; 32], [0.0f32; 24]);
-            for (i, g) in near.iter().take(8).enumerate() {
+            let lights = near
+                .into_iter()
+                .chain(s.glows.get(idx).filter(|_| s.showroom));
+            for (i, g) in lights.take(8).enumerate() {
                 gp[i * 4..i * 4 + 4].copy_from_slice(&[g.0.x, g.0.y, g.0.z, g.1]);
                 gc[i * 3..i * 3 + 3].copy_from_slice(&g.2.to_array());
             }
             gl.uniform_4_f32_slice(self.lit.u.get("uGlowP"), &gp);
             gl.uniform_3_f32_slice(self.lit.u.get("uGlowC"), &gc);
             Self::draw(gl, mesh);
-            for (i, sh) in s.ships.iter().enumerate() {
+            for (i, sh) in ships {
                 if !sh.visible || v.skip == Some(i) {
                     continue;
                 }

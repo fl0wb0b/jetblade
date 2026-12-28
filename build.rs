@@ -1,4 +1,5 @@
 //! Versionszusatz für Entwicklungsstände und Ressourcen der Windows-Datei.
+mod pilots;
 use std::path::Path;
 use std::process::Command;
 
@@ -37,6 +38,7 @@ fn revision() -> Option<String> {
 }
 
 fn main() {
+    pilots::prepare();
     println!("cargo:rerun-if-changed=paket/symbol.ico");
     let suffix = revision().map(|id| format!(" · {id}")).unwrap_or_default();
     println!("cargo:rustc-env=JETBLADE_GIT_SUFFIX={suffix}");

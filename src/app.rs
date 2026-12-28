@@ -15,6 +15,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 mod effects;
+mod hangar;
 mod hud;
 mod options;
 mod pause;
@@ -25,7 +26,8 @@ const LEVELS: [&str; 3] = ["Novize", "Profi", "Meister"];
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
     Main,
-    Craft(usize),
+    Craft,
+    Tune,
     Course,
     Race,
     Results,
@@ -115,6 +117,7 @@ pub struct App {
     screen: Screen,
     sel: usize,
     options: options::Interaction,
+    hangar: hangar::Hangar,
     main_sel: usize,
     course: usize,
     mode: Mode,
@@ -208,7 +211,17 @@ impl App {
         let save = if quiet { Save::default() } else { Save::load() };
         let tracks: Vec<Track> = (0..TRACKS.len()).map(track::track).collect();
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(5, |d| d.subsec_nanos() ^ d.as_secs() as u32);
+        let mut hangar = hangar::Hangar::default();
+        let nozzles = CRAFTS
+            .iter()
+            .map(|c| {
+                let shape = craft::build(c);
+                hangar.register(&shape.mesh);
+                shape.nozzles
+            })
+            .collect();
         let mut app = App {
+            hangar,
             gpu: Arc::new(Mutex::new(Gpu { r: Renderer::new(&gl), pending: None })),
             audio: Audio::new(!quiet),
             pads: if quiet { None } else { gilrs::Gilrs::new().ok() },
@@ -234,7 +247,7 @@ impl App {
             motion: Vec::with_capacity(30),
             contacts: Default::default(),
             last_scene: None,
-            nozzles: CRAFTS.iter().map(|c| craft::build(c).nozzles).collect(),
+            nozzles,
             notes: [None, None],
             dashboard: Default::default(),
             pend: [Input::default(); 2],
@@ -286,7 +299,7 @@ impl App {
         }
         match p[0] {
             "gleiter" => {
-                self.screen = Screen::Craft(0);
+                self.go(Screen::Craft);
                 self.save.craft[0] = n(1, 0.0) as usize % 30;
                 self.sel = self.save.craft[0];
             }
@@ -432,10 +445,12 @@ impl App {
             self.options.finish(&self.save);
             self.options.page = options::Page::Game;
         }
+        if s.hangar() {
+            self.hangar.enter(self.screen == Screen::Main);
+        }
         self.screen = s;
         self.sel = match s {
             Screen::Main => self.main_sel,
-            Screen::Craft(p) => self.save.craft[p],
             Screen::Course => self.course,
             _ => 0,
         };
@@ -460,10 +475,19 @@ impl App {
     // ------------------------------------------------------------ Eingaben
 
     fn nav(&mut self, ctx: &egui::Context) -> Nav {
+        if self.screen.hangar() {
+            self.hangar
+                .poll(ctx, &mut self.pads, self.mode == Mode::Duel);
+            return Nav::default();
+        }
         let mut n = ctx.input(|i| {
             self.options.begin_frame(i);
             let change = |key| {
-                if self.screen == Screen::Options || self.paused {
+                if self.screen == Screen::Options
+                    || self.paused
+                    || self.screen == Screen::Course
+                        && matches!(key, Key::Enter | Key::Space | Key::Escape | Key::Backspace)
+                {
                     options::pressed(i, key)
                 } else {
                     i.key_pressed(key)
@@ -982,25 +1006,15 @@ impl App {
 
     fn fill_scene(&self, px: [u32; 2], sc: &mut Scene) {
         let (w, h) = (px[0] as i32, px[1] as i32);
-        if let Screen::Craft(p) = self.screen {
-            let id = self.save.craft[p];
-            let a = self.time * 0.45 + 0.6;
-            let (f, u) = (Vec3::new(a.sin(), 0.0, a.cos()), Vec3::Y);
-            let r = f.cross(u);
-            let pos = Vec3::Y * (0.75 + (self.time * 1.6).sin() * 0.07);
-            sc.showroom = true;
-            sc.ships.push(ShipDraw { craft: id, model: model(r, u, f, pos), hurt: 0.0, visible: true });
-            let cam = Vec3::new(0.0, 3.5, 12.4);
-            let fwd = (Vec3::new(1.5, 0.35, 0.0) - cam).normalize();
-            let glow = Vec3::from(CRAFTS[id].glow);
-            sc.glows.push((pos - f * 4.0 + u * 0.4, 5.0, glow));
-            if sc.sparks.is_empty() { sc.sparks.push(vec![]); }
-            let sp = &mut sc.sparks[0];
-            for &(n, rad) in &self.nozzles[id] {
-                let o = pos + r * n.x + u * n.y + f * n.z;
-                flame(sp, cam, o, -f, rad, 1.1 + (self.time * 31.0).sin() * 0.08, glow);
-            }
-            sc.views.push(View { cam, fwd, up: Vec3::Y, fov: 44.0, rect: [0, 0, w, h], flow: Vec3::ZERO, warn: 0.0, focus: pos, skip: None });
+        if self.screen.hangar() {
+            self.hangar.scene(
+                sc,
+                px,
+                &self.save,
+                self.mode == Mode::Duel,
+                self.screen == Screen::Tune,
+                &self.nozzles,
+            );
             return;
         }
         let Some(r) = &self.race else { return };
@@ -1319,104 +1333,13 @@ impl App {
                 0..=4 => {
                     self.mode = [Mode::Cup, Mode::Single, Mode::Time, Mode::Knockout, Mode::Duel][i];
                     self.course = 0;
-                    self.go(Screen::Craft(0));
+                    self.go(Screen::Craft);
                 }
                 5 => self.go(Screen::Records),
                 6 => self.go(Screen::Options),
                 7 => self.go(Screen::Help),
                 _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
-        }
-    }
-
-    fn menu_craft(&mut self, ctx: &egui::Context, k: &Ink, full: Rect, n: Nav, p: usize) {
-        let z = k.k;
-        let mut id = self.save.craft[p];
-        let x = full.left() + 56.0 * z;
-        let head = if self.mode == Mode::Duel { format!("Gleiter für Spieler {}", p + 1) } else { "Gleiter wählen".into() };
-        k.slant(pos2(x, full.top() + 26.0 * z), Align2::LEFT_TOP, &head, W::Black, 58.0, PAPER);
-        // Raster 6 x 5
-        let (cw, ch) = (64.0 * z, 50.0 * z);
-        let g0 = pos2(x, full.bottom() - 90.0 * z - 5.0 * ch);
-        if n.dx != 0 || n.dy != 0 {
-            let (cx, cy) = ((id % 6) as i32, (id / 6) as i32);
-            id = ((cy + n.dy).rem_euclid(5) * 6 + (cx + n.dx).rem_euclid(6)) as usize;
-            self.audio.play(Sfx::Click, 0.8, 0.0);
-        }
-        let mut ok = n.ok;
-        for i in 0..30 {
-            let r = Rect::from_min_size(g0 + vec2((i % 6) as f32 * cw, (i / 6) as f32 * ch), vec2(cw - 5.0 * z, ch - 5.0 * z));
-            let c = &CRAFTS[i];
-            let rgb = |v: [f32; 3]| {
-                let q = |x: f32| (x.powf(1.0 / 2.2) * 255.0) as u8;
-                Color32::from_rgb(q(v[0]), q(v[1]), q(v[2]))
-            };
-            k.skew(r, a(INK, 0.82));
-            let s = Rect::from_min_max(pos2(r.left() + 3.0 * z, r.bottom() - 9.0 * z), pos2(r.right() - 9.0 * z, r.bottom() - 4.0 * z));
-            k.p.rect_filled(Rect::from_min_max(s.min, pos2(s.center().x, s.bottom())), 0.0, rgb(c.a));
-            k.p.rect_filled(Rect::from_min_max(pos2(s.center().x, s.top()), s.max), 0.0, rgb(c.b));
-            k.text(r.center() - vec2(0.0, 5.0 * z), Align2::CENTER_CENTER, &c.no.to_string(), W::Bold, 27.0, PAPER);
-            if i == id {
-                k.skew_line(r.expand(1.5 * z), Stroke::new(3.0 * z, RED));
-            }
-            if self.click(ctx, r).1 {
-                if id == i {
-                    ok = true;
-                }
-                id = i;
-                self.audio.play(Sfx::Click, 0.8, 0.0);
-            }
-        }
-        self.save.craft[p] = id;
-        let c = &CRAFTS[id];
-        // Datenblatt rechts
-        let rx = full.right() - 400.0 * z;
-        let y = full.top() + 40.0 * z;
-        k.slant(pos2(rx, y), Align2::LEFT_TOP, c.name, W::Black, 66.0, PAPER);
-        k.text(pos2(rx + 3.0 * z, y + 82.0 * z), Align2::LEFT_TOP, &format!("Nr. {}, gefahren von {}", c.no, c.pilot), W::Medium, 26.0, DIM);
-        for (i, (l, v)) in [("Panzerung", c.armor), ("Boost", c.boost), ("Haftung", c.grip)].into_iter().enumerate() {
-            let yy = y + (142.0 + 46.0 * i as f32) * z;
-            k.text(pos2(rx + 3.0 * z, yy), Align2::LEFT_CENTER, l, W::Medium, 27.0, PAPER);
-            k.bar(Rect::from_min_size(pos2(rx + 118.0 * z, yy - 9.0 * z), vec2(190.0 * z, 18.0 * z)), 0.08 + 0.92 * v, if v > 0.79 { GOLD } else { PAPER });
-            k.slant(pos2(rx + 334.0 * z, yy), Align2::CENTER_CENTER, Craft::grade(v), W::Black, 36.0, if v > 0.79 { GOLD } else { PAPER });
-        }
-        k.text(pos2(rx + 3.0 * z, y + 280.0 * z), Align2::LEFT_CENTER, &format!("Gewicht {} kg", thousands(c.weight as u32)), W::Medium, 27.0, PAPER);
-        // Abstimmung
-        let ty = full.bottom() - 206.0 * z;
-        k.text(pos2(rx + 3.0 * z, ty), Align2::LEFT_CENTER, "Abstimmung (Tab)", W::Bold, 27.0, PAPER);
-        let tr = Rect::from_min_size(pos2(rx, ty + 22.0 * z), vec2(344.0 * z, 26.0 * z));
-        let t = &mut self.save.tune[p];
-        if n.tab {
-            *t = if *t > 0.99 { 0.0 } else { (*t + 0.25).min(1.0) };
-        }
-        ctx.input(|i| {
-            if i.pointer.primary_down() {
-                if let Some(q) = i.pointer.hover_pos().filter(|q| tr.expand(8.0 * z).contains(*q)) {
-                    *t = ((q.x - tr.left()) / tr.width()).clamp(0.0, 1.0);
-                }
-            }
-        });
-        let t = *t;
-        k.skew(tr, a(INK, 0.7));
-        let kx = tr.left() + 16.0 * z + (tr.width() - 32.0 * z) * t;
-        k.skew(Rect::from_center_size(pos2(kx, tr.center().y), vec2(24.0 * z, 34.0 * z)), RED);
-        k.text(tr.left_bottom() + vec2(3.0 * z, 8.0 * z), Align2::LEFT_TOP, "Beschleunigung", W::Medium, 22.0, DIM);
-        k.text(tr.right_bottom() + vec2(0.0, 8.0 * z), Align2::RIGHT_TOP, "Höchsttempo", W::Medium, 22.0, DIM);
-        let go = Rect::from_min_size(pos2(rx, full.bottom() - 98.0 * z), vec2(344.0 * z, 56.0 * z));
-        k.skew(go, RED);
-        k.text(go.center(), Align2::CENTER_CENTER, "Weiter (Enter)", W::Black, 34.0, INK);
-        ok |= self.click(ctx, go).1;
-        self.foot(k, full, "Pfeiltasten wählen, Esc zurück");
-        if ok {
-            self.audio.play(Sfx::Pick, 1.0, 0.0);
-            self.save.store();
-            if self.mode == Mode::Duel && p == 0 {
-                self.go(Screen::Craft(1));
-            } else {
-                self.go(Screen::Course);
-            }
-        } else if n.back {
-            self.go(if p == 1 { Screen::Craft(0) } else { Screen::Main });
         }
     }
 
@@ -1533,7 +1456,7 @@ impl App {
                 self.launch(Some(self.sel));
             }
         } else if n.back {
-            self.go(Screen::Craft(if self.mode == Mode::Duel { 1 } else { 0 }));
+            self.go(Screen::Tune);
         }
     }
 
@@ -1829,7 +1752,7 @@ impl eframe::App for App {
                 }
             }
         }
-        let still = self.paused || matches!(self.screen, Screen::Craft(_));
+        let still = self.paused || self.screen.hangar();
         if !still {
             effects::advance(&mut self.parts, sim_dt);
             self.run(sim_dt);
@@ -1842,7 +1765,7 @@ impl eframe::App for App {
                 }
             }
         }
-        if !matches!(self.screen, Screen::Craft(_)) {
+        if !self.screen.hangar() {
             self.update_poses();
             if !still {
                 self.trail_update();
@@ -1855,7 +1778,7 @@ impl eframe::App for App {
         // Wetterleuchten
         self.flash = (self.flash - dt * 5.0).max(0.0);
         let storm = self.race.as_ref().is_some_and(|r| r.track.env == Env::Storm);
-        if storm && !self.paused && self.rng.next() < dt * 0.35 {
+        if storm && !self.screen.hangar() && !self.paused && self.rng.next() < dt * 0.35 {
             self.flash = self.rng.range(0.5, 1.4);
         }
 
@@ -1895,8 +1818,14 @@ impl eframe::App for App {
         // Bild
         let ppp = ctx.pixels_per_point();
         let px = [(full.width() * ppp).round() as u32, (full.height() * ppp).round() as u32];
-        let scene = self.scene(px);
         let p = ctx.layer_painter(egui::LayerId::background());
+        let next = if self.screen.hangar() {
+            self.hangar.background(&p, full);
+            self.prepare_hangar(&ctx, full, dt)
+        } else {
+            None
+        };
+        let scene = self.scene(px);
         if !scene.views.is_empty() {
             let gpu = self.gpu.clone();
             p.add(egui::PaintCallback {
@@ -1926,7 +1855,12 @@ impl eframe::App for App {
         }
         match self.screen {
             Screen::Main => self.menu_main(&ctx, &k, full, nav),
-            Screen::Craft(i) => self.menu_craft(&ctx, &k, full, nav, i),
+            Screen::Craft | Screen::Tune => {
+                self.paint_hangar(&p, full);
+                if let Some(screen) = next {
+                    self.go(screen);
+                }
+            }
             Screen::Course => self.menu_course(&ctx, &k, full, nav),
             Screen::Options => {
                 if self.paused {
