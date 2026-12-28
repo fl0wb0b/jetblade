@@ -5,6 +5,8 @@ use crate::track::{Env, PadKind, Rng, Track, smooth};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
+mod scenery;
+
 #[derive(Clone, Copy)]
 pub struct Look {
     pub sky: usize,
@@ -411,21 +413,7 @@ fn furniture(m: &mut Mesh, tr: &Track, near: &Near, env: Env) {
     let every = |m: f32| (m / tr.step) as usize;
     // Tore
     let body = Vec3::new(0.30, 0.33, 0.35);
-    let gate = |m: &mut Mesh, i: usize, big: f32| {
-        let s = &tr.samples[i % n];
-        let w = s.half + 2.6;
-        let h = 11.0 * big;
-        let t = s.t * (1.0 + big * 0.5);
-        for side in [-1.0f32, 1.0] {
-            let foot = s.pos + s.r * side * w;
-            m.oriented_box(foot + s.u * (h * 0.5 - 2.0), s.r * 0.8, s.u * (h * 0.5 + 2.0), t, body, M_METAL);
-            m.oriented_box(foot + s.u * h * 0.5 - s.r * side * 0.85, s.r * 0.06, s.u * h * 0.42, t * 0.25, Vec3::splat(-1.4), M_GLOW);
-        }
-        let top = s.pos + s.u * h;
-        m.oriented_box(top, s.r * (w + 1.6), s.u * (0.9 * big), t * 1.2, body, M_METAL);
-        m.oriented_box(top - s.u * (0.95 * big), s.r * w * 0.9, s.u * 0.07, t * 0.3, Vec3::splat(-1.4), M_GLOW);
-        top
-    };
+    let gate = |m: &mut Mesh, i: usize, big: f32| scenery::gate(m, &tr.samples[i % n], big);
     let mut i = every(300.0);
     while i + 60 < n {
         if (0..8).all(|d| flat(i + d)) && tr.samples[i].rail {
@@ -521,6 +509,7 @@ pub fn build(tr: &Track) -> World {
     let near = Near { tr };
     structures(&mut m, tr);
     furniture(&mut m, tr, &near, env);
+    scenery::trackside(&mut m, tr);
 
     let ctr = tr.samples.iter().fold(Vec3::ZERO, |a, s| a + s.pos) / tr.samples.len() as f32;
     let ctr = Vec2::new(ctr.x, ctr.z);
@@ -577,6 +566,10 @@ pub fn build(tr: &Track) -> World {
         Env::Azure => 250,
     };
     let n = tr.samples.len();
+    // Belegte Plätze: das Wahrzeichen zuerst, davor und darin steht nichts anderes
+    let vista = scenery::vista(tr, &near);
+    let mut taken: Vec<(Vec2, f32)> = vista.iter().flat_map(|&(p, f)| [(p, scenery::REACH + 14.0), (p + f * 120.0, 60.0)]).collect();
+    let marks = taken.len();
     for k in 0..count {
         // zwei Drittel nah an der Strecke, damit das Tempo spürbar wird
         let p = if k % 3 != 0 {
@@ -588,8 +581,12 @@ pub fn build(tr: &Track) -> World {
             let a = rng.range(0.0, TAU);
             ctr + Vec2::new(a.sin(), a.cos()) * rng.range(500.0, 3600.0)
         };
+        if taken[..marks].iter().any(|&(q, r)| q.distance(p) < r + 24.0) {
+            continue;
+        }
         let (d, low) = near.query(p);
         let gy = ground_height(env, p, d, low);
+        taken.push((p, 22.0));
         let at = |y: f32| Vec3::new(p.x, y, p.y);
         match env {
             Env::Amber => {
@@ -627,7 +624,11 @@ pub fn build(tr: &Track) -> World {
                     [Vec3::new(0.88, 0.42, 0.32), Vec3::new(0.93, 0.86, 0.76), Vec3::new(0.30, 0.62, 0.62), Vec3::new(0.94, 0.66, 0.46)]
                 };
                 let c = pal[(rng.next() * 3.99) as usize];
-                tower(&mut m, at(0.0), w, h, &mut rng, c);
+                if k % 5 < 2 {
+                    tower(&mut m, at(0.0), w, h, &mut rng, c);
+                } else {
+                    scenery::highrise(&mut m, at(0.0), w, h, night, &mut rng, c);
+                }
             }
             Env::Ice => {
                 let r = rng.range(8.0, 24.0) * if d > 500.0 { 2.0 } else { 1.0 };
@@ -635,7 +636,7 @@ pub fn build(tr: &Track) -> World {
                     continue;
                 }
                 let h = r * rng.range(4.0, 9.0);
-                rock(&mut m, at(gy), Vec3::new(r, h, r), &mut rng, Vec3::new(0.42, 0.72, 0.92), -0.93);
+                scenery::cluster(&mut m, at(gy - 3.0), r * 1.2, h * 0.8, 5, &mut rng, Vec3::new(0.42, 0.72, 0.92));
             }
             Env::Rust => {
                 let r = rng.range(14.0, 48.0);
@@ -644,7 +645,12 @@ pub fn build(tr: &Track) -> World {
                 }
                 let h = r * rng.range(1.2, 4.2);
                 let col = Vec3::new(0.72, 0.36, 0.2) * rng.range(0.75, 1.1);
-                rock(&mut m, at(gy), Vec3::new(r, h, r), &mut rng, col, -0.35);
+                if k % 4 == 0 {
+                    rock(&mut m, at(gy), Vec3::new(r, h, r), &mut rng, col, -0.35);
+                } else {
+                    // höchstens so breit wie der freie Radius oben, der Fuß misst das 1,5-Fache
+                    scenery::mesa(&mut m, at(gy), r * 0.75, h * 0.9, &mut rng, col);
+                }
             }
             Env::Azure => {
                 let r = rng.range(9.0, 26.0) * if d > 500.0 { 2.6 } else { 1.0 };
@@ -672,13 +678,34 @@ pub fn build(tr: &Track) -> World {
                     continue;
                 }
                 let h = r * rng.range(5.0, 11.0);
-                rock(&mut m, at(-120.0), Vec3::new(r, h, r), &mut rng, Vec3::new(0.2, 0.24, 0.26), -0.8);
+                if k % 4 == 0 {
+                    rock(&mut m, at(-120.0), Vec3::new(r, h, r), &mut rng, Vec3::new(0.2, 0.24, 0.26), -0.8);
+                } else {
+                    scenery::basalt(&mut m, at(-120.0), r, h, &mut rng);
+                }
                 if k % 4 == 0 {
                     let y = -120.0 + h * 0.9;
                     m.oriented_box(at(y + 24.0), Vec3::X * 0.6, Vec3::Y * 34.0, Vec3::Z * 0.6, Vec3::splat(0.4), M_METAL);
                     m.boxed(at(y + 60.0), Vec3::splat(1.8), Vec3::new(6.0, 4.4, 1.2), M_GLOW);
                 }
             }
+        }
+    }
+    // Kulisse mit eigenem Zufall, damit die Bauten oben stehen bleiben, wo sie sind
+    let mut rng = Rng(tr.seed.wrapping_mul(131) | 1);
+    if let Some((p, face)) = vista {
+        scenery::landmark(&mut m, tr, &near, p, face, &mut rng);
+    }
+    for k in 0..220 {
+        let s = &tr.samples[(rng.next() * n as f32) as usize % n];
+        let r = rng.range(16.0, 40.0);
+        let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+        let o = Vec3::new(s.r.x, 0.0, s.r.z).normalize_or_zero() * side * rng.range(r + 40.0, r + 260.0);
+        let p = Vec2::new(s.pos.x + o.x, s.pos.z + o.z);
+        let (d, low) = near.query(p);
+        if d > r * 1.3 + 32.0 && taken.iter().all(|&(q, o)| q.distance(p) > r + o) {
+            taken.push((p, r));
+            scenery::prop(&mut m, env, p, ground_height(env, p, d, low), r, &mut rng);
         }
     }
     World { solid: m, look: look(env) }
@@ -791,5 +818,45 @@ fn hangar_details(m: &mut Mesh) {
             rim,
             M_GLOW,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::track::{TRACKS, track};
+
+    /// Kulisse bleibt aus dem Fahrkorridor: über der Bahn und bis 9,5 m darüber ist nichts im Weg.
+    #[test]
+    fn scenery_keeps_the_racing_line_free() {
+        let mut all: Vec<Track> = (0..TRACKS.len()).map(track).collect();
+        all.extend([812, 4711, 90210].map(Track::random));
+        for tr in &all {
+            let near = Near { tr };
+            assert!(scenery::vista(tr, &near).is_some(), "{} ohne Wahrzeichen", tr.name);
+            let mut own = Mesh::default();
+            scenery::trackside(&mut own, tr);
+            let whole = build(tr).solid;
+            assert!(whole.v.iter().all(|v| v.p.iter().chain(&v.n).chain(&v.c).all(|x| x.is_finite())), "{}", tr.name);
+            assert!(whole.i.len() / 3 < 950_000, "{} hat {} Dreiecke", tr.name, whole.i.len() / 3);
+            let solid = whole.v.iter().filter(|v| [M_PAINT, M_ROCK, M_FACADE].contains(&v.m));
+            let mut cells = std::collections::HashMap::<(i32, i32), Vec<usize>>::new();
+            let cell = |p: Vec3| ((p.x / 40.0).floor() as i32, (p.z / 40.0).floor() as i32);
+            for (i, s) in tr.samples.iter().enumerate() {
+                cells.entry(cell(s.pos)).or_default().push(i);
+            }
+            for v in solid.chain(&own.v) {
+                let p = Vec3::from(v.p);
+                let (cx, cz) = cell(p);
+                for i in (-1..=1).flat_map(|a| (-1..=1).map(move |b| (cx + a, cz + b))).filter_map(|k| cells.get(&k)).flatten() {
+                    let s = &tr.samples[*i];
+                    let d = p - s.pos;
+                    if s.k == 0.0 && d.dot(s.t).abs() < tr.step {
+                        let (x, y) = (d.dot(s.r).abs(), d.dot(s.u));
+                        assert!(!(x < s.half - 0.2 && y > 0.1 && y < 9.5), "{} bei {:.0} m: {x:.1} seitlich, {y:.1} hoch, Material {}", tr.name, *i as f32 * tr.step, v.m);
+                    }
+                }
+            }
+        }
     }
 }
