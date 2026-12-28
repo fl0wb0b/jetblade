@@ -2,6 +2,7 @@
 
 - **Mehrspieler:** Lobby für bis zu acht Spieler, Beitritt per IP-Adresse im eigenen Netz oder übers Internet, ohne Server und Konto. Der Host hat keinen Vorteil bei der Eingabe, Abweichungen werden laufend korrigiert. Bei Verbindungsabbruch übernimmt die KI. [#12](https://github.com/fl0wb0b/jetblade/issues/12)
 - Adressen lassen sich aus der Zwischenablage einfügen und kopieren.
+- Der Tuning-Regler ist wieder eine echte Wahl. Beschleunigung bringt nach Start, Kurven und Treffern spürbar mehr, Höchsttempo etwas weniger. Die Mittelstellung fährt sich wie bisher. [#14](https://github.com/fl0wb0b/jetblade/issues/14)
 
 # Jetblade · Racing Experience Update
 
