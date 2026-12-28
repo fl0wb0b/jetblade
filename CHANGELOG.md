@@ -1,4 +1,6 @@
-# Jetblade · Unveröffentlicht
+# Jetblade 0.3.0 · Neue Welten, Effekte und KI
+
+**28. Dezember 2026** · Vergleich mit [v0.2.0](https://github.com/fl0wb0b/jetblade/compare/v0.2.0...v0.3.0)
 
 - Die KI fährt menschlicher. Sie sucht sich freie Spuren, hält in Kurven Abstand zur Bande, nutzt Windschatten und zündet den Boost auf freier Gerade. Dafür hat jeder Fahrer gute und schlechte Phasen und macht Fehler, auf Novize öfter, auf Meister selten. Das Tempo des Feldes bleibt je Stufe gleich.
 - Effekte sind neu gebaut: Flammen mit Struktur, Druckwelle beim Boost, Funkenregen und Rauch bei Bande und Rempler, Explosionen mit Feuerball und Lichtblitz, Rauchfahne bei wenig Energie. Schnee, Sand, Regen und Glut ziehen am Fahrer vorbei, im Gewitter schlagen Blitze ein. Die Einstellungen für Tempo, Spuren und Kollisionen und die Bewegungsreduktion gelten weiter.

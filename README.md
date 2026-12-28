@@ -2,13 +2,13 @@
 
 # Jetblade · Racing Experience Update
 
-**v0.2.0 · Fl0wb0b & HWK**
+**v0.3.0 · Fl0wb0b & HWK**
 
 Jetblade ist ein futuristisches Rennspiel mit 30 Schwebegleitern. Flieg über die offene See, halte in der Röhre die Linie und nutze den Windschatten vor der nächsten Kurve. Du kannst allein fahren oder dir im lokalen Duell einen Bildschirm mit einem zweiten Piloten teilen.
 
 ![Titelschirm mit Versionskennung](docs/rc1/Titel.png)
 
-[Änderungen seit v0.1.1](CHANGELOG.md) · [Einschränkungen](docs/release/EINSCHRAENKUNGEN.md) · [Fehler melden](docs/release/FEHLERMELDUNG.md)
+[Änderungen](CHANGELOG.md) · [Einschränkungen](docs/release/EINSCHRAENKUNGEN.md) · [Fehler melden](docs/release/FEHLERMELDUNG.md)
 
 ## Entpacken und starten
 
@@ -18,7 +18,7 @@ Jetblade ist ein futuristisches Rennspiel mit 30 Schwebegleitern. Flieg über di
 | Mac ab macOS 11, Apple Silicon und Intel | [Jetblade-mac.zip](https://github.com/fl0wb0b/jetblade/releases/latest/download/Jetblade-mac.zip) | `Jetblade.app` öffnen. Beim ersten Mal unter „Datenschutz & Sicherheit“ auf „Dennoch öffnen“ klicken. |
 | Linux x64, ab glibc 2.35 | [Jetblade-linux.tar.gz](https://github.com/fl0wb0b/jetblade/releases/latest/download/Jetblade-linux.tar.gz) | `tar -xzf Jetblade-linux.tar.gz`, dann `./Jetblade-linux/jetblade`. Benötigt ALSA (`libasound2`) und `libudev1`. |
 
-Alle Systeme brauchen einen Grafiktreiber mit OpenGL 3.3. Die Warnungen erscheinen, weil das Spiel nicht signiert ist. Sichere vor dem ersten Start einen vorhandenen Spielstand, denn 0.2.0 verwendet denselben Speicherort wie ältere Versionen.
+Alle Systeme brauchen einen Grafiktreiber mit OpenGL 3.3. Die Warnungen erscheinen, weil das Spiel nicht signiert ist. Sichere vor dem ersten Start einen vorhandenen Spielstand, denn 0.3.0 verwendet denselben Speicherort wie ältere Versionen.
 
 Eine Taste oder ein Klick öffnet das Hauptmenü. Für die erste Fahrt empfehlen wir **Einzelrennen → Gleiter → Tuning → Weite See** und die KI-Stufe **Novize**.
 

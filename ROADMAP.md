@@ -6,7 +6,7 @@
 > **Projekt:** [fl0wb0b/jetblade](https://github.com/fl0wb0b/jetblade)  
 > **Spielversion zur Bestandsaufnahme:** v0.1.1
 >
-> Die folgende Planung dokumentiert den damaligen Stand. Die aktuelle Version ist [v0.2.0](CHANGELOG.md).
+> Die folgende Planung dokumentiert den damaligen Stand. Die aktuelle Version ist [v0.3.0](CHANGELOG.md).
 
 ## 1. Vision und Entwicklungsziele
 
