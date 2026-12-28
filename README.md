@@ -41,6 +41,8 @@ Eine Taste oder ein Klick öffnet das Hauptmenü. Für die erste Fahrt empfehlen
 
 Im Hangar wählst du Pilot und Gleiter. Der Tuningregler gewichtet Beschleunigung links und Höchsttempo rechts. Das Datenblatt beschreibt den Antrieb. Boost, Drift und Streckenverlauf beeinflussen dein tatsächliches Tempo.
 
+![Alle 30 Gleiter](docs/gleiter.jpg)
+
 | Cup | Reihenfolge der zwölf festen Strecken |
 |---|---|
 | Kiesel-Cup | Weite See · Lagunenring · Zunderschleife · Dockfieber |
