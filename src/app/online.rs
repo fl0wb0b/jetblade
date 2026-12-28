@@ -17,6 +17,10 @@ pub(super) struct Online {
     demo: bool,
     own: [Option<IpAddr>; 2],
     over: f32,
+    /// Uhrzeit des letzten Rechnens, unabhängig von gezeichneten Bildern
+    last: f64,
+    /// Auswahl in der Zeile „Entfernen“
+    guest: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -33,6 +37,7 @@ enum Row {
     Ready,
     Start,
     Copy(usize),
+    Kick,
     Leave,
 }
 use Row::*;
@@ -42,7 +47,7 @@ impl Row {
         matches!(self, Name | Address)
     }
     fn cycles(self) -> bool {
-        matches!(self, Craft | Tune | Track | Level | Ai)
+        matches!(self, Craft | Tune | Track | Level | Ai | Kick)
     }
 }
 
@@ -86,6 +91,15 @@ impl Online {
         Some(&players.get(seat?)?.me.name)
     }
 
+    fn others(&self) -> impl Iterator<Item = &Player> {
+        let v = self.session.as_ref().and_then(|s| s.guest.view.as_ref());
+        v.into_iter().flat_map(|v| v.players.iter().enumerate().filter(|(i, _)| *i != v.host).map(|(_, p)| p))
+    }
+
+    fn chosen(&self) -> Option<&Player> {
+        self.others().nth(self.guest % self.others().count().max(1))
+    }
+
     fn phase(&self) -> Option<Phase> {
         self.session.as_ref()?.guest.view.as_ref().map(|v| v.phase)
     }
@@ -100,6 +114,9 @@ impl Online {
         }
         let mut v = vec![Craft, Tune, Track, Level, Ai, Start];
         v.extend((0..2).filter(|&i| self.own[i].is_some()).map(Copy));
+        if self.others().count() > 0 {
+            v.push(Kick);
+        }
         v.push(Leave);
         v
     }
@@ -161,8 +178,7 @@ impl App {
                     s.guest.me = me;
                     s.guest.touch();
                 }
-                let all = v.players.iter().all(|p| p.me.ready);
-                s.guest.start = all && (s.guest.start || self.online.demo && v.players.len() == 3 && self.online.race.is_none());
+                s.guest.start |= self.online.demo && v.players.len() == 3 && v.players.iter().all(|p| p.me.ready) && self.online.race.is_none();
             }
             let fresh = v.setup.as_ref().filter(|n| self.online.race.as_ref().is_none_or(|(o, ..)| o.id != n.id));
             if let Some(setup) = fresh.filter(|_| matches!(v.phase, Phase::Loading | Phase::Racing)) {
@@ -204,10 +220,12 @@ impl App {
         Some(r)
     }
 
-    pub(super) fn run_online(&mut self, dt: f32) {
+    pub(super) fn run_online(&mut self) {
         let Some(mut r) = self.race.take() else { return };
         let s = self.online.session.as_mut().unwrap();
         let now = s.now();
+        let dt = (now - self.online.last).clamp(0.0, 0.25) as f32;
+        self.online.last = now;
         let input = if self.online.demo { r.think(r.ships.iter().position(|s| s.human.is_some()).unwrap_or(0)) } else { self.pend[0] };
         let a = s.guest.advance(&mut r, now, dt as f64, input);
         s.flush();
@@ -312,6 +330,15 @@ impl App {
                 }
                 self.keep();
             }
+            // Links und rechts wählen, Enter entfernt
+            Kick if step.abs() == 1 => self.online.guest = cycle(self.online.guest, self.online.others().count().max(1)),
+            Kick => {
+                let no = self.online.chosen().map(|p| p.no);
+                if let Some(s) = &mut self.online.session {
+                    s.guest.kick = no;
+                    s.guest.touch();
+                }
+            }
             Copy(i) => {
                 if let Some(ip) = self.online.own[i] {
                     ctx.copy_text(ip.to_string());
@@ -345,6 +372,7 @@ impl App {
             Start => ("Rennen starten", String::new()),
             Copy(0) => ("IPv4 kopieren", self.online.own[0].map_or(String::new(), |a| a.to_string())),
             Copy(_) => ("IPv6 kopieren", self.online.own[1].map_or(String::new(), |a| a.to_string())),
+            Kick => ("Entfernen", self.online.chosen().map_or(String::new(), |p| p.me.name.clone())),
             Leave => (if !self.online.on() { "Zurück" } else if self.online.session.as_ref().unwrap().table.is_some() { "Lobby schließen" } else { "Verlassen" }, String::new()),
         };
         (a.into(), b)
@@ -366,7 +394,7 @@ impl App {
         k.slant(pos2(x, y), Align2::LEFT_TOP, title, W::Black, 58.0, PAPER);
         let mut action = None;
         for (i, &row) in rows.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(x - 14.0 * z, y + (106.0 + i as f32 * 58.0) * z), vec2(560.0, 50.0) * z);
+            let r = Rect::from_min_size(pos2(x - 14.0 * z, y + (106.0 + i as f32 * 55.0) * z), vec2(560.0, 48.0) * z);
             let (over, click) = self.click(ctx, r);
             if over && self.sel != i {
                 self.sel = i;
@@ -376,7 +404,9 @@ impl App {
                 self.sel = i;
                 // Links der Mitte zurück, rechts vor
                 let right = ctx.input(|i| i.pointer.interact_pos()).is_none_or(|p| p.x > r.left() + r.width() * 0.62);
-                action = Some((row, if right { 1 } else { -1 }));
+                // Beim Entfernen führt ein Klick auf die Beschriftung aus, die Pfeile wählen nur
+                let on_name = ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| p.x < r.left() + r.width() * 0.3);
+                action = Some((row, if row == Kick && on_name { 0 } else if right { 1 } else { -1 }));
             }
             let on = self.sel == i;
             k.skew(r, if on { RED } else { a(PANEL, 0.9) });
@@ -417,7 +447,7 @@ impl App {
             } else if n.dx != 0 && row.cycles() {
                 action = Some((row, n.dx));
             } else if n.ok {
-                action = Some((row, 1));
+                action = Some((row, if row == Kick { 0 } else { 1 }));
             }
         }
         if n.back {
@@ -480,7 +510,7 @@ impl App {
             match v.players.iter().filter(|p| !p.me.ready).count() {
                 _ if v.players.len() == 1 => "Warte auf Mitspieler. Du kannst auch allein starten.".into(),
                 0 => "Alle bereit.".into(),
-                n => format!("Noch {n} nicht bereit."),
+                n => format!("Noch {n} nicht bereit. Du kannst trotzdem starten."),
             }
         } else {
             let t = v.settings.track.map_or("Zufallsbahn", |t| TRACKS[t].name);

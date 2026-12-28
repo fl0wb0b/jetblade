@@ -22,7 +22,7 @@ Alle Systeme brauchen einen Grafiktreiber mit OpenGL 3.3. Die Warnungen erschein
 
 Eine Taste oder ein Klick öffnet das Hauptmenü. Für die erste Fahrt empfehlen wir **Einzelrennen → Gleiter → Tuning → Weite See** und die KI-Stufe **Novize**.
 
-## Fünf Spielmodi
+## Sechs Spielmodi
 
 | Modus | Aufgabe |
 |---|---|
@@ -31,6 +31,7 @@ Eine Taste oder ein Klick öffnet das Hauptmenü. Für die erste Fahrt empfehlen
 | Zeitfahren | Fahre allein drei Runden auf einem festen Kurs. Mit passendem gespeichertem Geist kannst du deine Fahrt vergleichen. |
 | Abräumer | Schalte innerhalb von 150 Sekunden möglichst viele Gegner aus. |
 | Duell zu zweit | Fahrt im geteilten Bild gegeneinander und gegen die KI. Auch zwei identische Gleiter sind möglich. |
+| Mehrspieler | Bis zu acht Spieler fahren über Netzwerk oder Internet gegeneinander, auf Wunsch mit KI-Gegnern. |
 
 | Startmenü | Gleiterwahl |
 |---|---|
@@ -69,7 +70,23 @@ Mit Pfeilen oder WASD navigieren, mit Enter oder Leertaste bestätigen, mit Esc 
 
 P1 fährt oben, P2 unten. Im Hangar bestätigt P1 mit Leertaste und P2 mit Enter. Bei einem angeschlossenen Pad steuert es P2, P1 nutzt die Tastatur. Mit zwei Pads können beide am Controller fahren. Wer ausscheidet oder zuerst ankommt, kann in seinem Ausschnitt den noch aktiven Mitspieler verfolgen. Die Hilfeseite fasst Solo und P1 zusammen. Im Duell gilt die eigene P1-Spalte oben.
 
-Alle sechs Bilder stammen aus v0.2.0-rc.1 mit demselben Spielcode, aufgenommen mit einem separaten Offscreen-Treiber, Mesa llvmpipe und vorgegebenen Eingaben bzw. Prüfansichten.
+### Mehrspieler über Netzwerk und Internet
+
+| Lobby | Rennen |
+|---|---|
+| ![Lobby mit drei Spielern](docs/lobby.jpg) | ![Netzwerkrennen mit Namen über den Gleitern](docs/netzrennen.jpg) |
+
+Es gibt keinen Server und kein Konto. Einer erstellt die Lobby, die anderen treten mit seiner IP-Adresse bei. Alle brauchen dieselbe Spielversion.
+
+1. **Im selben Netzwerk:** Der Host wählt **Mehrspieler → Lobby erstellen** und gibt die angezeigte IPv4-Adresse weiter. Fragt die Firewall nach, Jetblade für private Netzwerke erlauben.
+2. **Übers Internet:** Der Host leitet im Router UDP-Port 47800 auf seinen Rechner weiter und gibt seine öffentliche IP-Adresse weiter. Ein DynDNS-Name geht auch. Die Gäste brauchen keine Freigabe.
+3. **Wenn das nicht geht**, etwa bei DS-Lite oder im Mobilfunk: IPv6-Adresse des Hosts verwenden und den Port in der IPv6-Firewall des Routers öffnen, oder ein gemeinsames VPN wie Tailscale oder ZeroTier.
+
+Der Host rechnet das gültige Rennen, alle anderen werden laufend darauf abgeglichen. Eingaben wirken bei allen gleich spät, auch beim Host. Der Vorlauf richtet sich nach der langsamsten Leitung und liegt zwischen 17 und 75 Millisekunden. Bricht eine Verbindung ab, fährt die KI weiter, bis der Spieler zurück ist. Schließt der Host das Spiel, endet das Rennen für alle. Netzwerkrennen zählen nicht für Bestzeiten.
+
+Die Verbindung ist nicht verschlüsselt. Gib deine Adresse nur Leuten, denen du vertraust.
+
+Alle übrigen Bilder stammen aus v0.2.0-rc.1 mit demselben Spielcode, aufgenommen mit einem separaten Offscreen-Treiber, Mesa llvmpipe und vorgegebenen Eingaben bzw. Prüfansichten.
 
 ## Einstellungen und Präsentation
 

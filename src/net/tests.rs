@@ -321,16 +321,91 @@ fn lobby_survives_two_races_and_rejects_strangers() {
     assert!(gap(w.host.race().unwrap().0, w.pcs[2].race.as_ref().unwrap()) < 30.0);
 }
 
+/// Ein kurzer Aussetzer des einzigen Fahrers darf das Rennen nicht beenden, endgültiges Gehen schon.
+#[test]
+fn short_outage_of_the_last_racer_does_not_end_the_race() {
+    let mut w = World::new(&[LOCAL], Settings { track: Some(0), level: 0, ai: false });
+    w.start();
+    w.until(12.0, &mut pilot, |_| false);
+    w.pcs[0].on = false;
+    w.until(6.0, &mut pilot, |_| false);
+    w.pcs[0].on = true;
+    w.until(8.0, &mut pilot, |_| false);
+    assert_eq!((w.host.phase(), w.host.race().unwrap().0.away), (Phase::Racing, 0));
+    w.pcs[0].on = false;
+    assert!(w.until(20.0, &mut pilot, |w| w.host.phase() == Phase::Over), "verlassenes Rennen läuft endlos");
+}
+
+/// Nach dem Ende steht bei jedem genau der Stand des Hosts, auch bei fehlerfreier Vorhersage.
+#[test]
+fn final_state_equals_the_host_state() {
+    let mut w = World::new(&[LOCAL, LOCAL], Settings { track: Some(0), level: 0, ai: true });
+    w.start();
+    assert!(w.until(400.0, &mut pilot, |w| w.host.phase() == Phase::Over));
+    w.until(2.0, &mut pilot, |_| false);
+    let (h, _) = w.host.race().unwrap();
+    for p in &w.pcs {
+        let r = p.race.as_ref().unwrap();
+        for (i, (a, b)) in h.ships.iter().zip(&r.ships).enumerate() {
+            let (a, b) = (a.words(), b.words());
+            // Letztes Feld ist der Zufallsgenerator, den der Testfahrer beim Gast selbst weiterdreht
+            let odd: Vec<_> = (0..a.len() - 1).filter(|&k| a[k] != b[k]).map(|k| (k, f32::from_bits(a[k]), f32::from_bits(b[k]))).collect();
+            assert!(odd.is_empty(), "Gleiter {i}, Host {}, Gast {}: {odd:?}", h.time, r.time);
+        }
+    }
+}
+
+/// Der Host kann starten, obwohl jemand nicht bereit ist, und Störer entfernen.
+#[test]
+fn nobody_can_block_the_lobby() {
+    let mut w = World::new(&[LOCAL, WIFI, WIFI], Settings::default());
+    w.pcs[2].guest.me.ready = false;
+    w.until(2.0, &mut idle, |w| w.host.players_len() == 3);
+    let no = w.pcs[0].guest.view.as_ref().unwrap().players.iter().find(|p| !p.me.ready).unwrap().no;
+    w.pcs[0].guest.kick = Some(no);
+    w.until(2.0, &mut idle, |_| false);
+    assert_eq!(w.host.players_len(), 2);
+    assert!(w.pcs[2].guest.view.is_none() && w.pcs[2].guest.refuse.as_ref().unwrap().contains("entfernt"));
+    assert_eq!(w.pcs[0].guest.kick, None);
+    w.pcs[1].guest.me.ready = false;
+    w.until(1.0, &mut idle, |_| false);
+    w.pcs[0].guest.start = true;
+    assert!(w.until(5.0, &mut idle, |w| w.host.phase() == Phase::Racing));
+}
+
+/// Pakete ohne die Kennung des Gasts sind gefälscht und bewirken nichts.
+#[test]
+fn forged_host_packets_are_ignored() {
+    let mut w = World::new(&[LOCAL, WIFI], Settings { track: Some(0), level: 0, ai: false });
+    w.start();
+    w.until(6.0, &mut pilot, |_| false);
+    let now = w.now;
+    let g = &mut w.pcs[1].guest;
+    g.receive(&talk(&Down { id: 1, closed: true, ..Default::default() }), now);
+    let mut b = b"JB\x02".to_vec();
+    b.extend_from_slice(&[0; 40]);
+    g.receive(&b, now);
+    assert!(!g.closed && g.view.is_some());
+    // Der Ping darf sich durch das Rennen nicht verändern
+    w.until(6.0, &mut pilot, |_| false);
+    let v = w.pcs[0].guest.view.as_ref().unwrap();
+    let ping = v.players.iter().find(|p| p.me.name == "Pilot 3").unwrap().ping;
+    assert!((55..90).contains(&ping), "{ping} ms");
+}
+
 #[test]
 fn other_versions_and_full_lobbies_get_a_reason() {
     let mut h = Host::new(1);
     let ask = |h: &mut Host, id: u64, version: &str| -> Down {
         let addr = SocketAddr::from(([10, 0, 1, id as u8], 9));
+        // Auch eine absichtlich knappe Anfrage bekommt keine größere Antwort
+        h.receive(addr, b"JB\0{}", 0.0);
+        assert!(h.out.is_empty());
         let mut up = Up { version: version.into(), id, me: profile(1), ..Default::default() };
         h.receive(addr, &talk(&up), 0.0);
         let (_, b) = h.out.pop().unwrap();
         // Vor dem Adressnachweis darf die Antwort nicht größer sein als die Frage
-        assert!(b.len() <= talk(&up).len() + 250 && h.players_len() <= SEATS);
+        assert!(b.len() <= talk(&up).len() && h.players_len() <= SEATS);
         up.token = serde_json::from_slice::<Down>(&b[3..]).unwrap().token;
         h.receive(addr, &talk(&up), 0.0);
         h.tick(0.0);

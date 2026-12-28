@@ -20,6 +20,7 @@ Futuristisches Rennspiel in Rust (Edition 2024) mit eigenem OpenGL-3.3-Renderer 
 | `src/render.rs`, `src/shaders/` | OpenGL-Renderer und GLSL |
 | `src/app.rs`, `src/app/` | Spielablauf, Menüs, Hangar, HUD, Effekte, Präsentation |
 | `src/save.rs`, `src/save/` | Spielstand, Einstellungen, Rekorde |
+| `src/net.rs`, `src/net/`, `src/app/online.rs` | Mehrspieler: Protokoll, Host, Gast, Sockets, Lobby |
 | `src/audio.rs` | Tonmischung. Die Aufnahmen entstehen im getrennten Werkzeug `studio/` |
 | `pilots.rs`, `build.rs` | Pilotenbilder und Versionszusatz beim Bauen |
 | `paket/`, `.github/workflows/bauen.yml` | Pakete für Windows, Mac und Linux |
@@ -33,7 +34,7 @@ cargo test --release --locked -q           # einmal vor dem Pull Request
 
 Linux braucht `pkg-config`, `libasound2-dev` und `libudev-dev`.
 
-Sichtbare Änderungen mit einem Prüfbild belegen. Ansichten stehen in `debug_view` in `src/app.rs`, zum Beispiel `titel`, `hauptmenue:1`, `gleiter:5`, `strecken`, `rennen:3:12:8`, `duell:0:20`, `optionen`:
+Sichtbare Änderungen mit einem Prüfbild belegen. Ansichten stehen in `debug_view` in `src/app.rs`, zum Beispiel `titel`, `hauptmenue:1`, `gleiter:5`, `strecken`, `rennen:3:12:8`, `duell:0:20`, `optionen`, `lobby`, `netzrennen` (mit zwei Bots):
 
 ```bash
 cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3:12:8
@@ -50,6 +51,7 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 - **Simulation** bleibt unabhängig von der Bildrate. Spiellogik gehört in `sim.rs` und rechnet mit `DT`. HUD, Effekte und Präsentation lesen nur und verändern weder Gleiter noch Zeit oder Wertung.
 - **Zufall** in Strecken und Simulation nur über den vorhandenen `Rng` mit Startwert, damit Läufe wiederholbar sind.
 - **Spielstände** alter Versionen müssen ladbar bleiben. Neue Felder brauchen einen Vorgabewert (`#[serde(default)]`) und einen Test. Rekorde, Geister und Cups nie stillschweigend verwerfen.
+- **Netzwerk:** Der Host-Thread hat recht, auch gegenüber dem Spiel des Hosts. Neue Felder in `Ship`, die sich im Rennen ändern, gehören in `src/sim/state.rs`. Eingehende Pakete immer prüfen. Verhalten mit `net::tests` auf nachgebildeter Leitung belegen.
 - **Demo und Titel** schreiben niemals in Spielstand, Rekorde oder Cup.
 - **Eingaben** immer für Tastatur, Maus und Gamepad sowie für beide Spieler im Duell mitdenken.
 - **Darstellung** muss in allen vier Looks, drei Grafikstufen, im geteilten Bild und mit Bewegungsreduktion funktionieren.

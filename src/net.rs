@@ -92,6 +92,8 @@ pub struct Setup {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Player {
+    /// laufende Nummer in dieser Lobby
+    pub no: u32,
     #[serde(flatten)]
     pub me: Profile,
     pub ping: u32,
@@ -114,12 +116,17 @@ struct Up {
     loaded: u32,
     back: u32,
     bye: bool,
+    /// Nur vom Host: Spieler mit dieser Nummer entfernen
+    kick: Option<u32>,
 }
 
 /// Host an Gast, ebenfalls immer vollständig.
 #[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
 pub struct Down {
     token: u64,
+    /// Kennung des Gasts zurück. Fremde kennen sie nicht und können keine Pakete des Hosts fälschen.
+    id: u64,
     stamp: f64,
     held: f64,
     pub refuse: Option<String>,

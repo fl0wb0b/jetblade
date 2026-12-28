@@ -1,3 +1,8 @@
+# Jetblade · Unveröffentlicht
+
+- **Mehrspieler:** Lobby für bis zu acht Spieler, Beitritt per IP-Adresse im eigenen Netz oder übers Internet, ohne Server und Konto. Der Host hat keinen Vorteil bei der Eingabe, Abweichungen werden laufend korrigiert. Bei Verbindungsabbruch übernimmt die KI. [#12](https://github.com/fl0wb0b/jetblade/issues/12)
+- Adressen lassen sich aus der Zwischenablage einfügen und kopieren.
+
 # Jetblade · Racing Experience Update
 
 **v0.2.0 · 28. Dezember 2026**

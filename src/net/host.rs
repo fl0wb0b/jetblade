@@ -7,18 +7,23 @@ use std::net::SocketAddr;
 
 /// So lange ohne Eingaben, bis die KI übernimmt.
 const AWAY: f64 = 1.0;
-/// So lange ohne Lebenszeichen, bis der Platz in der Lobby frei wird.
+/// So lange ohne Lebenszeichen, bis der Platz in der Lobby frei wird und niemand mehr im Rennen wartet.
 const GONE: f64 = 10.0;
+/// Mehr Spieler hinter derselben Adresse wären kein Haushalt mehr, sondern jemand, der Plätze blockiert.
+const SAME: usize = 4;
 /// Rechenschritte zwischen zwei Zuständen, also 30 pro Sekunde
 const EVERY: u32 = 4;
 
 struct Peer {
     id: u64,
+    no: u32,
     addr: SocketAddr,
     me: Profile,
     ping: u32,
     need: f64,
     stamp: f64,
+    /// Empfang der letzten Lobby-Nachricht, Bezug für `stamp`
+    heard: f64,
     seen: f64,
     /// letzte Eingabe, für die Übernahme durch die KI
     alive: f64,
@@ -46,6 +51,8 @@ pub struct Host {
     owner: u64,
     secret: RandomState,
     peers: Vec<Peer>,
+    joined: u32,
+    banned: Vec<u64>,
     settings: Settings,
     phase: Phase,
     since: f64,
@@ -64,6 +71,8 @@ impl Host {
             owner,
             secret: RandomState::new(),
             peers: vec![],
+            joined: 0,
+            banned: vec![],
             settings: Settings::default(),
             phase: Phase::Lobby,
             since: 0.0,
@@ -96,9 +105,9 @@ impl Host {
 
     pub fn receive(&mut self, from: SocketAddr, b: &[u8], now: f64) {
         match open(b) {
-            Some((TALK, b)) => {
-                if let Ok(up) = serde_json::from_slice::<Up>(b) {
-                    self.talk(from, up, now);
+            Some((TALK, json)) => {
+                if let Ok(up) = serde_json::from_slice::<Up>(json) {
+                    self.talk(from, up, b.len(), now);
                 }
             }
             Some((STICK, b)) => {
@@ -108,14 +117,18 @@ impl Host {
         }
     }
 
-    fn talk(&mut self, from: SocketAddr, up: Up, now: f64) {
+    fn talk(&mut self, from: SocketAddr, up: Up, size: usize, now: f64) {
         // Erst wer unter seiner Adresse antwortet, belegt einen Platz oder bekommt größere Pakete.
         let token = self.secret.hash_one(from);
         if up.token != token {
-            self.out.push((from, talk(&Down { token, ..Default::default() })));
+            // Nie größer als die Anfrage, sonst taugt der Host als Verstärker gegen Dritte
+            let b = talk(&serde_json::json!({ "token": token, "id": up.id }));
+            if b.len() <= size {
+                self.out.push((from, b));
+            }
             return;
         }
-        let refuse = |s: String| talk(&Down { token, refuse: Some(s), ..Default::default() });
+        let refuse = |s: String| talk(&Down { token, id: up.id, refuse: Some(s), ..Default::default() });
         if up.version != VERSION {
             self.out.push((from, refuse(format!("Andere Version. Der Host hat {VERSION}, du hast {}.", clean_name(&up.version)))));
             return;
@@ -123,6 +136,10 @@ impl Host {
         let i = match self.peers.iter().position(|p| p.id == up.id) {
             Some(i) => i,
             None if up.bye => return,
+            None if self.banned.contains(&up.id) => {
+                self.out.push((from, refuse("Der Host hat dich aus der Lobby entfernt.".into())));
+                return;
+            }
             None if self.phase != Phase::Lobby => {
                 self.out.push((from, refuse("Das Rennen läuft gerade. Du kommst danach automatisch in die Lobby.".into())));
                 return;
@@ -131,9 +148,14 @@ impl Host {
                 self.out.push((from, refuse(format!("Die Lobby ist voll. Es passen {SEATS} Spieler hinein."))));
                 return;
             }
+            None if !from.ip().to_canonical().is_loopback() && self.peers.iter().filter(|p| p.addr.ip() == from.ip()).count() >= SAME => {
+                self.out.push((from, refuse(format!("Von dieser Adresse sind schon {SAME} Spieler dabei."))));
+                return;
+            }
             None => {
+                self.joined += 1;
                 self.peers.push(Peer {
-                    id: up.id, addr: from, me: Profile::default(), ping: 0, need: 0.0, stamp: 0.0, seen: now, alive: now, loaded: 0, back: 0,
+                    id: up.id, no: self.joined, heard: now, addr: from, me: Profile::default(), ping: 0, need: 0.0, stamp: 0.0, seen: now, alive: now, loaded: 0, back: 0,
                     left: false, lane: Lane::default(), newest: 0, late: 0, ack: 0, turn: [0; 2],
                 });
                 self.next = now;
@@ -142,7 +164,7 @@ impl Host {
         };
         let lobby = self.phase == Phase::Lobby;
         let p = &mut self.peers[i];
-        (p.addr, p.seen, p.stamp, p.ping, p.loaded, p.back) = (from, now, up.stamp, up.ping.min(9999), up.loaded, up.back);
+        (p.addr, p.seen, p.heard, p.stamp, p.ping, p.loaded, p.back) = (from, now, now, up.stamp, up.ping.min(9999), up.loaded, up.back);
         p.need = if up.need.is_finite() { up.need } else { 0.0 };
         p.left = up.bye;
         let me = up.me.clean();
@@ -158,7 +180,13 @@ impl Host {
                     self.next = now;
                 }
             }
-            if up.start && self.peers.iter().all(|p| p.me.ready) {
+            if let Some(p) = up.kick.and_then(|no| self.peers.iter().position(|p| p.no == no && p.id != self.owner)) {
+                let p = self.peers.remove(p);
+                self.banned.push(p.id);
+                self.next = now;
+            }
+            // Wer nicht bereit ist, soll die anderen nicht aufhalten können. Das entscheidet der Host.
+            if up.start {
                 self.prepare(now);
             }
         }
@@ -213,7 +241,8 @@ impl Host {
         match self.phase {
             Phase::Lobby => {
                 let n = self.peers.len();
-                self.peers.retain(|p| !p.left && now - p.seen < GONE);
+                // Der Host selbst sitzt im selben Programm und fliegt nie aus der eigenen Lobby
+                self.peers.retain(|p| !p.left && (p.id == self.owner || now - p.seen < GONE));
                 if n != self.peers.len() {
                     self.next = now;
                 }
@@ -264,7 +293,7 @@ impl Host {
             let host = self.peers.iter().position(|p| p.id == self.owner).unwrap_or(0);
             for (seat, p) in self.peers.iter().enumerate() {
                 let d = Down {
-                    token: self.secret.hash_one(p.addr), stamp: p.stamp, held: now - p.seen, refuse: None, closed: false, seat, host,
+                    token: self.secret.hash_one(p.addr), id: p.id, stamp: p.stamp, held: now - p.heard, refuse: None, closed: false, seat, host,
                     phase: self.phase, players: players.clone(), settings: self.settings.clone(), setup: self.setup.clone(),
                 };
                 self.out.push((p.addr, talk(&d)));
@@ -273,7 +302,7 @@ impl Host {
     }
 
     fn players(&self, now: f64) -> Vec<Player> {
-        self.peers.iter().map(|p| Player { me: p.me.clone(), ping: p.ping, here: !p.left && now - p.seen < 3.0 }).collect()
+        self.peers.iter().map(|p| Player { no: p.no, me: p.me.clone(), ping: p.ping, here: !p.left && now - p.seen < 3.0 }).collect()
     }
 
     fn step(&mut self, now: f64) {
@@ -281,6 +310,7 @@ impl Host {
         let n = run.tick + 1;
         let mut inputs = [Input::default(); SEATS];
         run.race.away = 0;
+        let mut gone = 0u8;
         for (seat, p) in self.peers.iter_mut().enumerate() {
             let mut q = p.lane.get(n);
             q[4] |= std::mem::take(&mut p.late);
@@ -289,6 +319,9 @@ impl Host {
             inputs[seat] = unpack(q);
             if p.left || now - p.alive > AWAY {
                 run.race.away |= 1 << seat;
+            }
+            if p.left || now - p.alive > GONE {
+                gone |= 1 << seat;
             }
         }
         run.race.step(&inputs, false);
@@ -299,14 +332,16 @@ impl Host {
                 run.events.push((run.count, m));
             }
         }
-        let away = run.race.away;
         let seats = || run.race.ships.iter().filter(|s| s.seat.is_some());
         if run.first.is_none() && seats().any(|s| s.finish.is_some()) {
             run.first = Some(now);
         }
-        let all = seats().all(|s| s.finish.is_some() || !s.active() || away >> s.seat.unwrap() & 1 == 1);
-        if run.done.is_none() && (all || run.first.is_some_and(|t| now - t > 60.0) || run.race.time > 900.0) {
-            run.done = Some(now);
+        let all = seats().all(|s| s.finish.is_some() || !s.active() || gone >> s.seat.unwrap() & 1 == 1);
+        if all || run.first.is_some_and(|t| now - t > 60.0) || run.race.time > 900.0 {
+            run.done.get_or_insert(now);
+        } else {
+            // Jemand ist nach einer Störung zurück und fährt noch
+            run.done = None;
         }
         // Kurzer Auslauf, damit niemand mitten im Zieleinlauf herausgerissen wird
         if run.done.is_some_and(|t| now - t > 3.6) {
@@ -330,6 +365,7 @@ impl Host {
         }
         for p in self.peers.iter_mut().filter(|p| !p.left) {
             let mut b = vec![HEAD[0], HEAD[1], STATE];
+            b.extend_from_slice(&p.id.to_le_bytes());
             b.extend_from_slice(&id.to_le_bytes());
             b.extend_from_slice(&run.tick.to_le_bytes());
             b.push((p.newest as i64 - run.tick as i64).clamp(-127, 127) as i8 as u8);
@@ -363,7 +399,7 @@ impl Host {
     /// Abschied an alle, wenn der Host die Lobby schließt.
     pub fn close(&mut self) {
         for p in &self.peers {
-            self.out.push((p.addr, talk(&Down { token: self.secret.hash_one(p.addr), closed: true, ..Default::default() })));
+            self.out.push((p.addr, talk(&Down { token: self.secret.hash_one(p.addr), id: p.id, closed: true, ..Default::default() })));
         }
     }
 }

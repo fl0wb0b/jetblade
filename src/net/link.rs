@@ -80,8 +80,11 @@ impl Drop for Table {
 /// Verbindung dieses Spiels zu einer Lobby, auch zur eigenen.
 pub struct Session {
     pub guest: Guest,
-    socket: Option<UdpSocket>,
-    seek: Option<Receiver<Result<SocketAddr, String>>>,
+    socket: Option<(UdpSocket, SocketAddr)>,
+    seek: Option<Receiver<Result<Vec<SocketAddr>, String>>>,
+    /// weitere Adressen desselben Namens, falls die erste nicht antwortet
+    more: Vec<SocketAddr>,
+    since: f64,
     clock: Instant,
     pub error: Option<String>,
     pub table: Option<Table>,
@@ -107,8 +110,10 @@ impl Session {
                 let name = address.trim().to_string();
                 std::thread::spawn(move || {
                     let full = if name.contains(':') { name.clone() } else { format!("{name}:{PORT}") };
-                    let found = full.to_socket_addrs().ok().and_then(|mut a| a.next());
-                    let _ = tx.send(found.ok_or_else(|| format!("„{name}“ wurde nicht gefunden.")));
+                    // Freigaben gelten meist für IPv4, deshalb zuerst dort versuchen
+                    let mut found: Vec<_> = full.to_socket_addrs().map(|a| a.collect()).unwrap_or_default();
+                    found.sort_by_key(|a| a.is_ipv4());
+                    let _ = tx.send(if found.is_empty() { Err(format!("„{name}“ wurde nicht gefunden.")) } else { Ok(found) });
                 });
                 s.seek = Some(rx);
             }
@@ -117,7 +122,7 @@ impl Session {
     }
 
     fn new(id: u64, me: Profile) -> Self {
-        Self { guest: Guest::new(id, me, 0.0), socket: None, seek: None, clock: Instant::now(), error: None, table: None }
+        Self { guest: Guest::new(id, me, 0.0), socket: None, seek: None, more: vec![], since: 0.0, clock: Instant::now(), error: None, table: None }
     }
 
     fn connect(&mut self, to: SocketAddr) {
@@ -125,11 +130,15 @@ impl Session {
         let open = || -> io::Result<UdpSocket> {
             let s = UdpSocket::bind((any, 0))?;
             s.set_nonblocking(true)?;
-            s.connect(to)?;
+            // Nicht fest verbinden: Über IPv6 antwortet der Host womöglich von einer zweiten Adresse.
+            // Echte Antworten erkennt der Gast an seiner Kennung.
             Ok(s)
         };
+        self.since = self.now();
+        self.guest.retry(self.since);
         match open() {
-            Ok(s) => self.socket = Some(s),
+            Ok(s) => self.socket = Some((s, to)),
+            Err(_) if !self.more.is_empty() => self.socket = None,
             Err(_) => self.error = Some("Diese Adresse ist von hier nicht erreichbar.".into()),
         }
     }
@@ -140,14 +149,21 @@ impl Session {
 
     pub fn poll(&mut self) {
         let now = self.now();
+        if self.seek.is_some() {
+            self.guest.retry(now);
+        }
         if let Some(r) = self.seek.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.seek = None;
             match r {
-                Ok(a) => self.connect(a),
+                Ok(a) => (self.more, self.since) = (a, -9.0),
                 Err(e) => self.error = Some(e),
             }
         }
-        if let Some(s) = &self.socket {
+        let silent = self.guest.view.is_none() && self.guest.refuse.is_none();
+        if silent && now - self.since > 2.5 && let Some(a) = self.more.pop() {
+            self.connect(a);
+        }
+        if let Some((s, _)) = &self.socket {
             drain(s, |_, b| self.guest.receive(b, now));
         }
         self.guest.tick(now);
@@ -156,8 +172,8 @@ impl Session {
 
     pub fn flush(&mut self) {
         for b in self.guest.out.drain(..) {
-            if let Some(s) = &self.socket {
-                let _ = s.send(&b);
+            if let Some((s, to)) = &self.socket {
+                let _ = s.send_to(&b, to);
             }
         }
     }

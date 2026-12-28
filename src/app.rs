@@ -145,6 +145,8 @@ pub struct App {
     loading: Option<WorldLoad>,
     cup: Option<Cup>,
     online: online::Online,
+    /// Seit dem letzten Rechnen wurde ein Bild gezeichnet, das Fenster ist also sichtbar
+    drawn: bool,
     track_id: Option<usize>,
     random_seed: u32,
     paused: bool,
@@ -255,6 +257,7 @@ impl App {
             loading: None,
             cup: None,
             online: Default::default(),
+            drawn: false,
             track_id: Some(0),
             random_seed: seed % 9973,
             paused: false,
@@ -401,6 +404,31 @@ impl App {
         });
         self.loading = Some(rx);
         self.fade = 0.0;
+    }
+
+    /// Strecke fertig aufgebaut?
+    fn loaded(&mut self) {
+        if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Ok((t, w)) => {
+                    self.gpu.lock().unwrap().pending = Some(w);
+                    self.loading = None;
+                    self.begin(t);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.loading = None;
+                    self.cup = None;
+                    self.paused = false;
+                    if self.online.on() {
+                        self.leave_online(Some("Die Strecke konnte nicht geladen werden.".into()));
+                    } else {
+                        self.load_error = true;
+                        self.go(Screen::Main);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
     }
 
     fn record_key(&self) -> Option<String> {
@@ -726,7 +754,7 @@ impl App {
     fn run(&mut self, dt: f32) {
         if self.stage.intro() || self.screen == Screen::Results { return; }
         if self.online.on() {
-            self.run_online(dt);
+            self.run_online();
             return;
         }
         let auto = self.auto;
@@ -1440,6 +1468,22 @@ impl eframe::App for App {
         [0.03, 0.06, 0.07, 1.0]
     }
 
+    /// Läuft auch bei minimiertem Fenster. Lobby und Netzwerkrennen dürfen dann nicht stehen bleiben.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let hidden = !std::mem::take(&mut self.drawn);
+        self.poll_online();
+        if self.online.on() {
+            if hidden {
+                self.loaded();
+                self.pend = [Input::default(); 2];
+                if self.screen != Screen::Results {
+                    self.run_online();
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.options.finish(&self.save);
     }
@@ -1464,27 +1508,10 @@ impl eframe::App for App {
             self.time += dt;
         }
         let full = ctx.content_rect();
-        self.poll_online();
+        self.drawn = true;
         let mut nav = self.nav(&ctx);
 
-        // Strecke fertig aufgebaut?
-        if let Some(rx) = &self.loading {
-            match rx.try_recv() {
-                Ok((t, w)) => {
-                    self.gpu.lock().unwrap().pending = Some(w);
-                    self.loading = None;
-                    self.begin(t);
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.loading = None;
-                    self.load_error = true;
-                    self.cup = None;
-                    self.paused = false;
-                    self.go(Screen::Main);
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
-        }
+        self.loaded();
         if matches!(self.screen, Screen::Help | Screen::Records)
             && ctx.input(|i| i.focused && i.pointer.secondary_pressed()) {
             nav.back = true;

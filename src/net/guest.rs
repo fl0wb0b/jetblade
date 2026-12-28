@@ -55,6 +55,7 @@ pub struct Guest {
     pub loaded: u32,
     pub back: u32,
     bye: bool,
+    pub kick: Option<u32>,
     pub view: Option<Down>,
     pub refuse: Option<String>,
     pub closed: bool,
@@ -71,7 +72,7 @@ pub struct Guest {
 impl Guest {
     pub fn new(id: u64, me: Profile, now: f64) -> Self {
         Self {
-            id, token: 0, me, settings: None, start: false, loaded: 0, back: 0, bye: false, view: None, refuse: None, closed: false,
+            id, token: 0, me, settings: None, start: false, loaded: 0, back: 0, bye: false, kick: None, view: None, refuse: None, closed: false,
             heard: now, next: now, stamp: 0.0, trips: VecDeque::new(), run: None, out: vec![],
             #[cfg(test)]
             jolt: [0.0; 2],
@@ -96,11 +97,16 @@ impl Guest {
         }
     }
 
+    /// Neuer Versuch unter einer anderen Adresse.
+    pub fn retry(&mut self, now: f64) {
+        (self.heard, self.next, self.token) = (now, now, 0);
+    }
+
     fn talk(&mut self, now: f64) {
         let (mean, dev) = self.trip();
         self.out.push(talk(&Up {
             version: VERSION.into(), id: self.id, token: self.token, stamp: now, need: mean * 0.5 + dev * 1.5 + 0.010, ping: (mean * 1000.0).round() as u32,
-            me: self.me.clone(), settings: self.settings.clone(), start: self.start, loaded: self.loaded, back: self.back, bye: self.bye,
+            me: self.me.clone(), settings: self.settings.clone(), start: self.start, loaded: self.loaded, back: self.back, bye: self.bye, kick: self.kick,
         }));
     }
 
@@ -120,7 +126,7 @@ impl Guest {
     pub fn receive(&mut self, b: &[u8], now: f64) {
         match open(b) {
             Some((TALK, b)) => {
-                let Ok(d) = serde_json::from_slice::<Down>(b) else { return };
+                let Some(d) = serde_json::from_slice::<Down>(b).ok().filter(|d| d.id == self.id) else { return };
                 self.heard = now;
                 if d.token != self.token {
                     self.token = d.token;
@@ -130,6 +136,7 @@ impl Guest {
                     self.closed = true;
                 } else if d.refuse.is_some() {
                     self.refuse = d.refuse;
+                    self.view = None;
                 } else if d.seat < d.players.len() && d.players.len() <= SEATS && d.host < d.players.len() && valid(&d) {
                     if d.stamp > self.stamp {
                         self.stamp = d.stamp;
@@ -138,6 +145,7 @@ impl Guest {
                             self.trips.pop_front();
                         }
                     }
+                    self.kick = self.kick.filter(|no| d.players.iter().any(|p| p.no == *no));
                     if d.phase != Phase::Lobby {
                         self.start = false;
                         self.me.ready = false;
@@ -146,9 +154,9 @@ impl Guest {
                     self.view = Some(d);
                 }
             }
-            Some((STATE, b)) => {
+            Some((STATE, b)) if b.starts_with(&self.id.to_le_bytes()) => {
                 self.heard = now;
-                self.snapshot(b, now);
+                self.snapshot(&b[8..], now);
             }
             _ => {}
         }
@@ -357,7 +365,11 @@ impl Run {
                 dirty = true;
             }
             if over {
-                // Das Rennen steht. Der bestätigte Stand ist der letzte.
+                // Das Rennen steht. Der bestätigte Stand ist der letzte, auch wenn die Vorhersage stimmte.
+                race.rewind(&self.past[k]);
+                race.update_order();
+                at = snap.tick;
+                dirty = true;
                 self.past.truncate(k + 1);
                 (self.tick, self.acc) = (snap.tick, 0.0);
             }
