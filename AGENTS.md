@@ -54,6 +54,7 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 
 ## Game Design
 
+- Vor Arbeiten an Mechanik, Strecken, Balance, Bild oder Ton den passenden Skill aus `game-dev-skills` nutzen: `game-design`, `game-visual-polish`, `game-audio` oder `game-writing`. `action-combat-design` höchstens für Abräumer und Rammen, `roguelike-design` passt hier nicht. Die Beispiele stammen aus Action- und Godot-Spielen und müssen auf Rennspiel und Rust übertragen werden.
 - Erst Stabilität und Spielgefühl, dann Präsentation, dann Umfang.
 - Vor jeder Änderung am Fahrverhalten festhalten, was der Spieler spüren soll, welcher Wert sich ändert und woran man Erfolg erkennt. Einen Regler nach dem anderen ändern.
 - Risiko und Belohnung erhalten: Boost kostet Energie, Drift und Luftbremse lohnen sich in Kurven, Tuning tauscht Beschleunigung gegen Tempo.
@@ -72,4 +73,12 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 
 ## Plugins
 
-`.claude/settings.json` bietet Claude Code beim Öffnen des Projekts [Superpowers](https://github.com/obra/superpowers) v7.1.0 und [Ponytail](https://github.com/DietrichGebert/ponytail) v5.4.0 an, beide MIT. Ponytail braucht Node.js. Andere Agents installieren sie nach der jeweiligen Anleitung oder folgen den Regeln oben.
+`.claude/settings.json` bietet Claude Code beim Öffnen des Projekts drei Plugins mit fester Version an, alle unter MIT-Lizenz:
+
+| Plugin | Version | Zweck |
+|---|---|---|
+| [Superpowers](https://github.com/obra/superpowers) | v7.1.0 | Ablauf: Planen, Testen, Fehlersuche, Review |
+| [Ponytail](https://github.com/DietrichGebert/ponytail) | v5.4.0 | Schlanker Code. Braucht Node.js |
+| [game-dev-skills](https://github.com/cjdum/claude-gamedev-skills) | v1.0.0 | Game Design, Bildwirkung, Ton, Texte |
+
+Andere Agents installieren sie nach der jeweiligen Anleitung oder folgen den Regeln oben.

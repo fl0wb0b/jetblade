@@ -1,7 +1,8 @@
 {
   "enabledPlugins": {
     "superpowers@superpowers-dev": true,
-    "ponytail@ponytail": true
+    "ponytail@ponytail": true,
+    "game-dev-skills@game-dev-skills": true
   },
   "extraKnownMarketplaces": {
     "superpowers-dev": {
@@ -16,6 +17,13 @@
         "source": "github",
         "repo": "DietrichGebert/ponytail",
         "ref": "v5.4.0"
+      }
+    },
+    "game-dev-skills": {
+      "source": {
+        "source": "github",
+        "repo": "cjdum/claude-gamedev-skills",
+        "ref": "v1.0.0"
       }
     }
   }
