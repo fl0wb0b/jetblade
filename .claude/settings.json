@@ -1,0 +1,30 @@
+{
+  "enabledPlugins": {
+    "superpowers@superpowers-dev": true,
+    "ponytail@ponytail": true,
+    "game-dev-skills@game-dev-skills": true
+  },
+  "extraKnownMarketplaces": {
+    "superpowers-dev": {
+      "source": {
+        "source": "github",
+        "repo": "obra/superpowers",
+        "ref": "v7.1.0"
+      }
+    },
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail",
+        "ref": "v5.4.0"
+      }
+    },
+    "game-dev-skills": {
+      "source": {
+        "source": "github",
+        "repo": "cjdum/claude-gamedev-skills",
+        "ref": "v1.0.0"
+      }
+    }
+  }
+}
