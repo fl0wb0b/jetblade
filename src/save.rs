@@ -165,6 +165,10 @@ impl Default for Effects {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Save {
+    /// Nur für diese Sitzung. Bei fehlgeschlagenem Laden die Quelldatei
+    /// vor dem ersten Ersetzen schützen. Kein neues Feld im Spielstand.
+    #[serde(skip)]
+    pub(crate) preserve_source: bool,
     pub music: f32,
     pub sfx: f32,
     pub quality: usize,
@@ -185,7 +189,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Self {
-        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, hud: HudSettings::default(), effects: Effects::default(), presentation: Presentation::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
+        Save { preserve_source: false, music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, hud: HudSettings::default(), effects: Effects::default(), presentation: Presentation::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
     }
 }
 
@@ -201,7 +205,51 @@ fn base() -> Option<PathBuf> {
 
 /// Liest den Spielstand. Gibt es noch keinen, gilt der aus der Zeit, als das Spiel Glassturm hieß.
 fn read(base: &Path) -> Option<Save> {
-    ["Jetblade", "Glassturm"].iter().find_map(|f| serde_json::from_str(&std::fs::read_to_string(base.join(f).join(FILE)).ok()?).ok())
+    let path = base.join("Jetblade").join(FILE);
+    let preserve;
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            if let Ok(save) = serde_json::from_slice(&bytes) {
+                return Some(save);
+            }
+            preserve = true;
+            // Einzelne defekte Felder dürfen gültige Rekorde nicht verdrängen.
+            if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_slice(&bytes) {
+                if let Some(serde_json::Value::Object(records)) = fields.get_mut("records") {
+                    records.retain(|_, v| Record::deserialize(&*v).is_ok());
+                }
+                fields.retain(|key, v| {
+                    let one = serde_json::json!({ (key): &*v });
+                    Save::deserialize(one).is_ok()
+                });
+                if let Ok(mut save) = Save::deserialize(serde_json::Value::Object(fields)) {
+                    save.preserve_source = true;
+                    return Some(save);
+                }
+            }
+        }
+        Err(e) => preserve = e.kind() != std::io::ErrorKind::NotFound,
+    }
+    let old = std::fs::read(base.join("Glassturm").join(FILE)).ok()
+        .and_then(|bytes| serde_json::from_slice::<Save>(&bytes).ok());
+    if !preserve { return old; }
+    Some(Save { preserve_source: true, ..old.unwrap_or_default() })
+}
+
+fn protect_invalid(path: &Path, stamp: u128) -> std::io::Result<()> {
+    use std::io::Write;
+    let bytes = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    if serde_json::from_slice::<Save>(&bytes).is_err() {
+        let backup = path.with_extension(format!("{stamp}.bak"));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&backup)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        eprintln!("Jetblade: beschädigter Spielstand gesichert unter {}", backup.display());
+    }
+    Ok(())
 }
 
 impl Save {
@@ -239,6 +287,9 @@ fn write_atomic(path: &Path, save: &Save) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    if save.preserve_source {
+        protect_invalid(path, stamp)?;
+    }
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), stamp));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     let result = (|| {
@@ -353,3 +404,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+#[cfg(test)]
+mod recovery_tests;

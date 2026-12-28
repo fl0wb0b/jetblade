@@ -375,14 +375,7 @@ impl App {
             self.rng.next();
             self.random_seed = self.course.routes[key].tr.seed;
         }
-        self.cup = (self.mode == Mode::Cup).then(|| Cup {
-            id: choice.group,
-            race: 0,
-            points: [0; 30],
-            tries: 3,
-            counted: false,
-            history: vec![],
-        });
+        self.cup = (self.mode == Mode::Cup).then(|| Cup::new(choice.group));
         if self.shot.is_none() {
             self.save.store();
         }

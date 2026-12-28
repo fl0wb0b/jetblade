@@ -249,7 +249,7 @@ mod tests {
         }
         r.ships[29].state = State::Out;
         let mut render = |race: &Race, rect| {
-            let frame = ctx.run_ui(Default::default(), |ui| {
+            let mut frame = ctx.run_ui(Default::default(), |ui| {
                 let p = ui.ctx().layer_painter(egui::LayerId::background());
                 let k = crate::ui::Ink { p: &p, k: 1. };
                 map.draw(
@@ -263,6 +263,7 @@ mod tests {
                     None,
                 );
             });
+            frame.textures_delta.clear();
             let projection = map.0.as_ref().unwrap();
             let circles: Vec<_> = frame
                 .shapes

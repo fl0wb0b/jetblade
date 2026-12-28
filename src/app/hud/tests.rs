@@ -193,7 +193,7 @@ fn labels_and_speed_fit_each_viewport_with_identical_craft() {
         for size in [80, 100, 120] {
             for split in [true, false] {
                 let full = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
-                let out = ctx.run_ui(
+                let mut out = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(full),
                         ..Default::default()
@@ -240,6 +240,7 @@ fn labels_and_speed_fit_each_viewport_with_identical_craft() {
                         }
                     },
                 );
+                out.textures_delta.clear();
                 let mut found = [false; 2];
                 for item in out.shapes {
                     if let egui::Shape::Text(t) = item.shape {
@@ -269,7 +270,7 @@ fn opacity_layers_keep_gauges_and_scale_only_letters() {
     player.update(&r.ships[0], r.mode, r.time);
     let full = Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.));
     let render = |background, opacity| {
-        let out = ctx.run_ui(
+        let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(full),
                 ..Default::default()
@@ -291,6 +292,7 @@ fn opacity_layers_keep_gauges_and_scale_only_letters() {
                 panel.map_box();
             },
         );
+        out.textures_delta.clear();
         let mut text = Vec::new();
         let mut graphics = Vec::new();
         let mut segments = 0;

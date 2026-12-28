@@ -90,7 +90,11 @@ impl App {
     }
     pub(super) fn open_awards(&mut self) {
         self.stage.show(Page::Awards);
-        self.gpu.lock().unwrap().pending = Some(stage_world(self.winners().len(), self.accent()));
+        // Die Ergebnistafeln ersetzen die geladene Welt nicht. Bei einer
+        // Wiederholung derselben Ehrung bleibt das Podium auf der GPU.
+        if !self.stage.seen {
+            self.gpu.lock().unwrap().pending = Some(stage_world(self.winners().len(), self.accent()));
+        }
     }
     pub(in crate::app) fn award_scene(&self, sc: &mut Scene, px: [u32; 2]) {
         let ids = self.winners();

@@ -14,14 +14,10 @@ pub(super) fn field(mode: Mode) -> Race {
     Race::new(Arc::new(track::track(0)), mode, 3, 0, &grid, 173)
 }
 pub(super) fn cup() -> Cup {
-    Cup {
-        id: 0,
-        race: 0,
-        points: [0; 30],
-        tries: 3,
-        counted: false,
-        history: vec![],
-    }
+    let mut c = Cup::new(0);
+    let save = Save { craft: [29, 0], ..Save::default() };
+    grid::build(&mut Rng(0), Mode::Cup, false, &save, 1, Some(&mut c));
+    c
 }
 
 #[test]
@@ -236,3 +232,5 @@ fn malformed_options_cannot_discard_records() {
     assert_eq!(old.presentation, s.presentation);
     assert!(s.reduced_motion);
 }
+
+mod rc;

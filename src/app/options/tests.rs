@@ -25,12 +25,13 @@ impl Menu {
             ..Default::default()
         };
         let mut back = false;
-        let _ = self.ctx.run_ui(raw, |ui| {
+        let mut output = self.ctx.run_ui(raw, |ui| {
             back = ui.input(|i| {
                 self.state
                     .input(&rows, &mut self.sel, &mut self.save, i, nav)
             });
         });
+        output.textures_delta.clear();
         back
     }
 
@@ -247,9 +248,10 @@ fn holding_confirm_does_not_repeat() {
             }],
             ..Default::default()
         };
-        let _ = ctx.run_ui(raw, |ui| {
+        let mut output = ctx.run_ui(raw, |ui| {
             assert_eq!(ui.input(|i| pressed(i, key)), expected)
         });
+        output.textures_delta.clear();
     }
 }
 
@@ -272,13 +274,14 @@ fn escape_while_holding_slider_does_not_click_through_to_main() {
             events,
             ..Default::default()
         };
-        let _ = m.ctx.run_ui(raw, |ui| {
+        let mut output = m.ctx.run_ui(raw, |ui| {
             ui.input(|i| {
                 m.state.begin_frame(i);
                 assert!(i.pointer.primary_clicked());
                 assert_eq!(m.state.allows_click(i), allowed);
             })
         });
+        output.textures_delta.clear();
     }
 }
 
