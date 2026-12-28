@@ -1,10 +1,16 @@
 # Baut und testet das Spiel für Mac, Windows und Linux. Veröffentlicht nichts:
 # Die fertigen Dateien liegen danach beim jeweiligen Lauf unter "Artifacts".
+# Von Hand gestartet mit "entwurf" entsteht zusätzlich ein Release-Entwurf, den nur ihr seht.
 name: Bauen
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      entwurf:
+        description: Release-Entwurf mit allen Paketen anlegen
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -56,3 +62,26 @@ jobs:
           name: Jetblade-linux
           path: fertig/Jetblade-linux.tar.gz
           if-no-files-found: error
+  entwurf:
+    if: github.event_name == 'workflow_dispatch' && inputs.entwurf
+    needs: [mac, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: pakete
+          merge-multiple: true
+      - name: Entwurf anlegen
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          cd pakete
+          sha256sum Jetblade-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "Jetblade $version" \
+            --notes-file "../docs/release/RELEASE-NOTES-$version.md" \
+            Jetblade-windows.zip Jetblade-mac.zip Jetblade-linux.tar.gz SHA256SUMS.txt
