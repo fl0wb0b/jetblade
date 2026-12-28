@@ -54,7 +54,7 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 
 ## Game Design
 
-- Vor Arbeiten an Mechanik, Strecken, Balance, Bild oder Ton den passenden Skill aus `game-dev-skills` nutzen: `game-design`, `game-visual-polish`, `game-audio` oder `game-writing`. `action-combat-design` höchstens für Abräumer und Rammen, `roguelike-design` passt hier nicht. Die Beispiele stammen aus Action- und Godot-Spielen und müssen auf Rennspiel und Rust übertragen werden.
+- Vor der Arbeit den passenden Skill aus dem Abschnitt „Skills“ lesen. Für Fahrverhalten, Balance, KI und Strecken ist das immer `jetblade-racing`.
 - Erst Stabilität und Spielgefühl, dann Präsentation, dann Umfang.
 - Vor jeder Änderung am Fahrverhalten festhalten, was der Spieler spüren soll, welcher Wert sich ändert und woran man Erfolg erkennt. Einen Regler nach dem anderen ändern.
 - Risiko und Belohnung erhalten: Boost kostet Energie, Drift und Luftbremse lohnen sich in Kurven, Tuning tauscht Beschleunigung gegen Tempo.
@@ -71,6 +71,21 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 - Neue Bilder, Schriften und Töne nur mit geklärter Herkunft und Lizenz. Ton in `assets/sound/HERKUNFT.txt` vermerken.
 - Keine Zugangsdaten, privaten Spielstände oder persönlichen Daten einchecken. Das Repo ist öffentlich.
 
+## Skills
+
+Liegen in `.claude/skills/<Name>/SKILL.md`. Claude Code lädt sie selbst, alle anderen Agents öffnen vor der passenden Arbeit die Datei.
+
+| Skill | Wann | Bezug in Jetblade |
+|---|---|---|
+| `jetblade-racing` | Fahrgefühl, Balance, KI, Strecken | `src/sim.rs`, `src/craft.rs`, `src/track.rs` |
+| `game-feel` | Rückmeldung bei Boost, Treffer, Landung | `src/app/effects.rs`, Kamerawackeln in `src/app.rs` |
+| `camera-systems` | Verfolger, Cockpit, geteiltes Bild, Zuschauer | `cameras` in `src/app.rs`, `src/app/spectator.rs` |
+| `input-systems` | Gamepad, Deadzones, Tastenbelegung | `src/app.rs`, `src/app/pads.rs` |
+| `shader-programming` | Effekte in GLSL | `src/shaders/`, `src/render.rs` |
+| `performance-optimization` | Ruckler, Bildrate, Ladezeit | `src/render.rs`, `src/world.rs` |
+
+Die letzten fünf sind für beliebige Engines geschrieben. Ablauf, Regeln und Zahlen gelten, die Codebeispiele für Godot oder Unity nach Rust übertragen und keine Engine einführen. Herkunft und Lizenzen stehen in `.claude/skills/HERKUNFT.md`.
+
 ## Plugins
 
 `.claude/settings.json` bietet Claude Code beim Öffnen des Projekts drei Plugins mit fester Version an, alle unter MIT-Lizenz:
@@ -79,6 +94,6 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 |---|---|---|
 | [Superpowers](https://github.com/obra/superpowers) | v7.1.0 | Ablauf: Planen, Testen, Fehlersuche, Review |
 | [Ponytail](https://github.com/DietrichGebert/ponytail) | v5.4.0 | Schlanker Code. Braucht Node.js |
-| [game-dev-skills](https://github.com/cjdum/claude-gamedev-skills) | v1.0.0 | Game Design, Bildwirkung, Ton, Texte |
+| [game-dev-skills](https://github.com/cjdum/claude-gamedev-skills) | v1.0.0 | Allgemeines Game Design, Bildwirkung, Ton, Texte. `roguelike-design` passt hier nicht |
 
 Andere Agents installieren sie nach der jeweiligen Anleitung oder folgen den Regeln oben.
