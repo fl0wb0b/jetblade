@@ -133,6 +133,7 @@ pub struct Track {
     pub seed: u32,
 }
 
+#[derive(Clone)]
 pub struct Rng(pub u32);
 impl Rng {
     pub fn next(&mut self) -> f32 {

@@ -2,6 +2,7 @@
 mod app;
 mod audio;
 mod craft;
+mod net;
 mod render;
 mod save;
 mod sim;
