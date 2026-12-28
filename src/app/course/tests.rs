@@ -272,6 +272,20 @@ fn clearance_against_world_mesh() {
             let p = camera::fly(&tr, id, j as f32 / 46., [0, 0, 850, 370]).cam;
             cells.entry((cell(p.x), cell(p.z))).or_default().push(p);
         }
+        // JB-007 nutzt dieselbe Welt sowie zwei lokale Kamerafahrten.
+        // P1 steht allein an 1, im Duell an 29 und sonst an 30.
+        for (driver, slot, frames) in [
+            (false, 0, 144),
+            (true, 0, 204),
+            (true, 28, 204),
+            (true, 29, 204),
+        ] {
+            let start = tr.len - 14. - slot as f32 * 9.;
+            for f in 0..=frames {
+                let (p, _, _) = staging::grid_camera(&tr, start, driver, f as f32 / 60.);
+                cells.entry((cell(p.x), cell(p.z))).or_default().push(p);
+            }
+        }
         let mut nearest = 3_f32;
         for idx in m.i.chunks_exact(3) {
             let pt = |j: usize| Vec3::from(m.v[idx[j] as usize].p);

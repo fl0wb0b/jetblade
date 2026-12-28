@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod presentation;
+pub use presentation::{Length, Presentation};
+
 const FILE: &str = "spielstand.json";
 pub const MAX_GHOST_FRAMES: usize = 20_000;
 
@@ -171,6 +174,7 @@ pub struct Save {
     pub reduced_motion: bool,
     pub hud: HudSettings,
     pub effects: Effects,
+    pub presentation: Presentation,
     pub craft: [usize; 2],
     pub tune: [f32; 2],
     pub cam: usize,
@@ -181,7 +185,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Self {
-        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, hud: HudSettings::default(), effects: Effects::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
+        Save { music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, hud: HudSettings::default(), effects: Effects::default(), presentation: Presentation::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
     }
 }
 
