@@ -1,4 +1,4 @@
-# Fehlerbericht · Jetblade v0.2.0-rc.1
+# Fehlerbericht · Jetblade v0.2.0
 
 **Titel** · Kurze Beschreibung aus Aktion und beobachtetem Fehler
 
