@@ -9,7 +9,7 @@ use std::sync::Arc;
 const N: usize = 256;
 const GHOST: Color32 = Color32::from_rgb(157, 198, 255);
 
-struct Projection {
+pub(in crate::app) struct Projection {
     rect: Rect,
     origin: Pos2,
     scale: f32,
@@ -23,7 +23,7 @@ fn flat(t: &Track, s: f32) -> Vec2 {
 }
 
 impl Projection {
-    fn new(t: &Track, rect: Rect, z: f32) -> Self {
+    pub(in crate::app) fn new(t: &Track, rect: Rect, z: f32) -> Self {
         let step = t.len / N as f32;
         let pts: Vec<_> = (0..N).map(|i| t.at(i as f32 * step).pos).collect();
         let mut bounds = Rect::NOTHING;
@@ -73,6 +73,32 @@ impl Projection {
             band: Arc::new(band),
             start: [point(0) - mark, point(0) + mark],
         }
+    }
+
+    /// Vorschau ohne Race. Tangente in positiver Streckenrichtung.
+    pub(in crate::app) fn preview(
+        &self,
+        k: &crate::ui::Ink,
+        t: &Track,
+        phase: f32,
+        accent: Color32,
+    ) {
+        k.p.add(Shape::Mesh(self.band.clone()));
+        k.p.line_segment(self.start, Stroke::new(7. * k.k, INK));
+        k.p.line_segment(self.start, Stroke::new(3. * k.k, accent));
+        let s = phase * t.len;
+        let p = self.pos(t, s);
+        let mut d = self.pos(t, s + 16.) - self.pos(t, s - 16.);
+        if d.length_sq() < 0.001 {
+            d = self.pos(t, s + 55.) - p;
+        }
+        let dir = d.normalized() * k.k;
+        let side = dir.rot90() * 7.;
+        k.p.add(Shape::convex_polygon(
+            vec![p + dir * 11., p - dir * 8. + side, p - dir * 8. - side],
+            accent,
+            Stroke::new(2. * k.k, INK),
+        ));
     }
 
     fn pos(&self, t: &Track, s: f32) -> Pos2 {

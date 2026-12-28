@@ -2,7 +2,7 @@ use super::*;
 
 /// Ein gemeinsamer Entwurf für Maus, Text, Raster und OpenGL-Viewports.
 #[derive(Clone, Copy)]
-pub(super) struct Layout {
+pub(in crate::app) struct Layout {
     pub z: f32,
 
     pub area: Rect,

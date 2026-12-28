@@ -2,16 +2,16 @@ use super::*;
 use egui::Painter;
 use performance::LABELS;
 
-const BASE: Color32 = Color32::from_rgb(7, 15, 27);
-const PANEL: Color32 = Color32::from_rgb(15, 31, 49);
-const RAIL: Color32 = Color32::from_rgb(36, 57, 76);
-const LINE: Color32 = Color32::from_rgb(65, 93, 111);
-const ICE: Color32 = Color32::from_rgb(87, 224, 255);
+pub(in crate::app) const BASE: Color32 = Color32::from_rgb(7, 15, 27);
+pub(in crate::app) const PANEL: Color32 = Color32::from_rgb(15, 31, 49);
+pub(in crate::app) const RAIL: Color32 = Color32::from_rgb(36, 57, 76);
+pub(in crate::app) const LINE: Color32 = Color32::from_rgb(65, 93, 111);
+pub(in crate::app) const ICE: Color32 = Color32::from_rgb(87, 224, 255);
 const ORANGE: Color32 = Color32::from_rgb(255, 131, 62);
-const PLAYER: [Color32; 2] = [ICE, ORANGE];
-const LEFT: Align2 = Align2::LEFT_CENTER;
-const MID: Align2 = Align2::CENTER_CENTER;
-const RIGHT: Align2 = Align2::RIGHT_CENTER;
+pub(in crate::app) const PLAYER: [Color32; 2] = [ICE, ORANGE];
+pub(in crate::app) const LEFT: Align2 = Align2::LEFT_CENTER;
+pub(in crate::app) const MID: Align2 = Align2::CENTER_CENTER;
+pub(in crate::app) const RIGHT: Align2 = Align2::RIGHT_CENTER;
 
 fn paint_color(c: [f32; 3]) -> Color32 {
     let [r, g, b] = c.map(|x| (255. * x.powf(1. / 2.2)) as u8);
@@ -20,18 +20,26 @@ fn paint_color(c: [f32; 3]) -> Color32 {
 fn accent(c: &Craft) -> Color32 {
     paint_color(c.glow)
 }
-fn frame(k: &Ink, r: Rect, width: f32, c: Color32) {
+pub(in crate::app) fn frame(k: &Ink, r: Rect, width: f32, c: Color32) {
     k.p.rect_stroke(r, 0., Stroke::new(width * k.k, c), egui::StrokeKind::Inside);
 }
 
-fn text(k: &Ink, at: Pos2, align: Align2, s: &str, size: f32, c: Color32) {
+pub(in crate::app) fn text(k: &Ink, at: Pos2, align: Align2, s: &str, size: f32, c: Color32) {
     k.p.text(at, align, s, font(W::Bold, size * k.k), c);
 }
-fn name(k: &Ink, at: Pos2, align: Align2, s: &str, size: f32, width: f32, c: Color32) {
+pub(in crate::app) fn name(
+    k: &Ink,
+    at: Pos2,
+    align: Align2,
+    s: &str,
+    size: f32,
+    width: f32,
+    c: Color32,
+) {
     let fit = width * k.k / k.width(s, W::Black, size).max(1.);
     k.slant(at, align, s, W::Black, size * fit.min(1.), c);
 }
-fn button(k: &Ink, r: Rect, s: &str, c: Color32, primary: bool, hot: bool) {
+pub(in crate::app) fn button(k: &Ink, r: Rect, s: &str, c: Color32, primary: bool, hot: bool) {
     let color = if hot { PAPER } else { c };
     k.skew(r, if primary { color } else { PANEL });
     if !primary {
@@ -90,13 +98,16 @@ impl Hangar {
         }
     }
 
-    fn header(&self, k: &Ink, l: Layout, mode: Mode) {
+    pub(in crate::app) fn header(
+        &self,
+        k: &Ink,
+        l: Layout,
+        mode: Mode,
+        title: &str,
+        step: usize,
+        accent: Color32,
+    ) {
         let w = l.width();
-        let title = if l.tuning {
-            "FEINTUNING"
-        } else {
-            "GLEITERAUSWAHL"
-        };
         let label = match mode {
             Mode::Cup => "CUP",
             Mode::Time => "ZEITFAHREN",
@@ -122,7 +133,13 @@ impl Hangar {
         );
         text(
             k,
-            l.rect(w - 464., 32., 0., 0.).min,
+            l.rect(
+                w - if mode == Mode::Time { 464. } else { 593. },
+                32.,
+                0.,
+                0.,
+            )
+            .min,
             RIGHT,
             label,
             18.,
@@ -130,19 +147,28 @@ impl Hangar {
         );
         for (i, s) in [
             "01   GLEITER",
-            "02   SETUP",
+            "02   TUNING",
             if mode == Mode::Cup {
                 "03   CUP"
             } else {
                 "03   STRECKE"
             },
+            "04   SETUP",
         ]
         .into_iter()
         .enumerate()
         {
-            let active = i == l.tuning as usize;
-            let tab = l.rect(w - 436. + i as f32 * 139., 14., 136., 34.);
-            k.skew(tab, if active { ICE } else { RAIL });
+            if mode == Mode::Time && i == 3 {
+                break;
+            }
+            let active = i == step;
+            let tab = l.rect(
+                w - (if mode == Mode::Time { 436. } else { 565. }) + i as f32 * 136.,
+                14.,
+                133.,
+                34.,
+            );
+            k.skew(tab, if active { accent } else { RAIL });
             text(
                 k,
                 tab.center(),
@@ -174,18 +200,28 @@ impl Hangar {
             let r = l.cell(save.craft[h]);
             let shared = l.duel && save.craft[0] == save.craft[1];
             let c = if l.duel { PLAYER[h] } else { GOLD };
-            let outer = if shared && h == 1 {
-                r.shrink(2. * z)
+            let outer = r.expand(3. * z);
+            if shared {
+                if h == 0 {
+                    frame(k, outer.expand(z), 5., BASE);
+                }
+                let mut clip = outer.expand(z);
+                if h == 0 {
+                    clip.max.x = outer.center().x;
+                } else {
+                    clip.min.x = outer.center().x;
+                }
+                k.p.with_clip_rect(clip).rect_stroke(
+                    outer,
+                    0.,
+                    Stroke::new((3. + pulse) * z, c),
+                    egui::StrokeKind::Inside,
+                );
             } else {
-                r.expand(3. * z)
-            };
-            frame(k, outer.expand(z), 5., BASE);
-            frame(k, outer, 3. + pulse, c);
-            let corner = if h == 0 {
-                r.left_bottom() - vec2(0., 18.) * z
-            } else {
-                r.right_bottom() - vec2(29., 18.) * z
-            };
+                frame(k, outer.expand(z), 5., BASE);
+                frame(k, outer, 3. + pulse, c);
+            }
+            let corner = r.left_bottom() + vec2(if h == 0 { 0. } else { 50. }, -18.) * z;
             let tag = Rect::from_min_size(corner, vec2(29., 20.) * z);
             k.p.rect_filled(tag, 0., c);
             text(
@@ -606,7 +642,7 @@ impl Hangar {
             let r = l.confirm(h);
             let label = if !l.duel {
                 if l.tuning {
-                    "Setup bestätigen   ›"
+                    "Tuning bestätigen   ›"
                 } else {
                     "Zum Feintuning   ›"
                 }
@@ -633,7 +669,18 @@ impl App {
         let k = &Ink { p, k: l.z };
         let ui = &self.hangar;
         let hover = p.ctx().input(|i| i.pointer.hover_pos());
-        ui.header(k, l, self.mode);
+        ui.header(
+            k,
+            l,
+            self.mode,
+            if l.tuning {
+                "FEINTUNING"
+            } else {
+                "GLEITERAUSWAHL"
+            },
+            l.tuning as usize,
+            ICE,
+        );
         for h in 0..l.players() {
             let c = &CRAFTS[self.save.craft[h]];
             if l.duel {
