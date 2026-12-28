@@ -149,6 +149,9 @@ pub struct App {
     time: f32,
     cams: Vec<Cam>,
     parts: Vec<Particle>,
+    show: effects::show::Show,
+    /// Fünf Lampen je Tafel, siehe `world::start_lamps`.
+    lamps: Vec<world::LampBoard>,
     motion: Vec<effects::Motion>,
     contacts: effects::Contacts,
     last_scene: Option<Arc<Scene>>,
@@ -258,6 +261,8 @@ impl App {
             time: 0.0,
             cams: vec![],
             parts: Vec::with_capacity(effects::PARTICLES),
+            show: Default::default(),
+            lamps: vec![],
             motion: Vec::with_capacity(30),
             contacts: Default::default(),
             last_scene: None,
@@ -405,6 +410,8 @@ impl App {
     fn begin(&mut self, tr: Arc<Track>) {
         self.map = tr.outline(200);
         self.parts.clear();
+        self.show.reset(tr.env);
+        self.lamps = world::start_lamps(&tr);
         self.contacts = Default::default();
         self.notes = [None, None];
         self.reset_input();
@@ -831,8 +838,19 @@ impl App {
         match e {
             Event::Countdown(c) => {
                 self.audio.play(if c == 0 { Sfx::Go } else { Sfx::Beep }, 1.0, 0.0);
+                if c == 0 {
+                    // Das ganze Feld zündet: Fontänen am Tor und an jeder Tafel am Startfeld
+                    self.audio.play(Sfx::Boost, 0.55, 0.0);
+                    let g = world::gate_feet(&r.track);
+                    self.show.fountain(g.0, g.1, Vec3::new(0.7, 2.6, 1.7));
+                    for q in self.lamps.iter().skip(1).step_by(2).zip(self.lamps.iter().skip(2).step_by(2)) {
+                        self.show.fountain([q.0.at - q.0.up * 5., q.1.at - q.1.up * 5.], q.0.up, Vec3::new(0.7, 2.6, 1.7));
+                    }
+                    for c in &mut self.cams { c.shake = 0.55; }
+                }
             }
             Event::Boost(i) => {
+                if near(i) > 0. { self.show.boost(&self.frame_poses[i], vel(i), Vec3::from(CRAFTS[r.ships[i].craft].glow)); }
                 if let Some(h) = who(i) {
                     self.audio.play(Sfx::Boost, 1.0, 0.0);
                     if let Some(c) = self.cams.get_mut(h) {
@@ -843,6 +861,7 @@ impl App {
                 }
             }
             Event::Pad(i, PadKind::Boost) => {
+                if near(i) > 0. { self.show.pad(&self.frame_poses[i], vel(i)); }
                 if who(i).is_some() {
                     self.audio.play(Sfx::Pad, 1.0, 0.0);
                 }
@@ -850,7 +869,9 @@ impl App {
             Event::Pad(..) => {}
             Event::Rail(i, f, p) => {
                 let (v, w, n) = (spray(i, p), who(i), near(i));
-                let emit = self.contacts.admit(i, i, r.time) && self.save.effects.collisions;
+                let first = self.contacts.admit(i, i, r.time);
+                let emit = first && self.save.effects.collisions;
+                if n > 0. { self.show.rail(p, v * 1.08, f, first); }
                 effects::Burst::Rail.emit(&mut self.parts, &mut self.rng, p, v, emit);
                 if let Some(h) = w {
                     self.audio.play(Sfx::Rail, (f / 25.0).clamp(0.3, 1.0), 0.0);
@@ -863,7 +884,9 @@ impl App {
             }
             Event::Bump(i, j, f, p) => {
                 let (v, a, b, n) = (spray(i, p), who(i), who(j), near(i));
-                let emit = self.contacts.admit(i, j, r.time) && self.save.effects.collisions;
+                let first = self.contacts.admit(i, j, r.time);
+                let emit = first && self.save.effects.collisions;
+                if n > 0. { self.show.bump(p, v * 1.08, f, first); }
                 effects::Burst::Bump.emit(&mut self.parts, &mut self.rng, p, v, emit);
                 for h in [a, b].into_iter().flatten() {
                     self.audio.play(Sfx::Hit, (f / 30.0).clamp(0.35, 1.0), 0.0);
@@ -877,6 +900,12 @@ impl App {
             }
             Event::Explode(i, p) => {
                 let (v, w, n) = (vel(i), who(i), near(i));
+                self.show.explode(p, v);
+                // Wer nah dran ist, spürt die Druckwelle
+                for (h, c) in self.cams.iter_mut().enumerate() {
+                    let d = r.ships.iter().find(|s| s.human == Some(h)).map_or(1e3, |s| r.track.delta(s.s, r.ships[i].s).abs());
+                    c.shake = c.shake.max(1. - d / 90.);
+                }
                 effects::Burst::Fire.emit(&mut self.parts, &mut self.rng, p, v * 0.35, true);
                 effects::Burst::Debris.emit(&mut self.parts, &mut self.rng, p, v * 0.4, true);
                 if w.is_some() || n > 0.1 {
@@ -922,10 +951,13 @@ impl App {
                     let (p, t) = (r.ships[i].place, r.ships[i].finish.unwrap_or(0.0));
                     let head = if r.mode == Mode::Time { "Im Ziel".to_string() } else { format!("Platz {p}") };
                     self.audio.play(Sfx::Final, 1.0, 0.0);
+                    let g = world::gate_feet(&r.track);
+                    self.show.fountain(g.0, g.1, Vec3::new(3.0, 1.9, 0.5));
                     self.notify(h, &head, time(t), GOLD, 5);
                 }
             }
             Event::Kick(i) => {
+                if near(i) > 0. { self.show.kick(&self.frame_poses[i], vel(i)); }
                 if who(i).is_some() {
                     self.audio.play(Sfx::Pad, 0.7, 0.0);
                 }
@@ -936,6 +968,7 @@ impl App {
                 }
             }
             Event::Land(i, clean) => {
+                if near(i) > 0. { self.show.land(&self.frame_poses[i], vel(i), clean); }
                 if let Some(h) = who(i) {
                     self.audio.play(if clean { Sfx::Pad } else { Sfx::Land }, if clean { 0.6 } else { 0.9 }, 0.0);
                     if let Some(c) = self.cams.get_mut(h) {
@@ -952,6 +985,38 @@ impl App {
         self.frame_poses.clear();
         if let Some(r) = &self.race {
             self.frame_poses.extend((0..r.ships.len()).map(|i| r.pose(i)));
+        }
+    }
+
+    /// Dauerhafte Spuren nur bei Gleitern in der Nähe eines Fahrers.
+    fn show_update(&mut self, dt: f32) {
+        let Some(r) = &self.race else { return };
+        let me = &r.ships[self.me(0)];
+        let at = r.track.at(me.s);
+        self.show.step(dt, at.tunnel || at.k.abs() * at.half > 1.9);
+        for (s, p) in r.ships.iter().zip(&self.frame_poses) {
+            let close = r.ships.iter().any(|h| h.human.is_some() && r.track.delta(h.s, s.s).abs() < 120.);
+            if close && s.active() && r.time > 0. {
+                self.show.ship(s, p, r.track.at(s.s).t * s.vs, Vec3::from(CRAFTS[s.craft].glow), dt);
+            }
+        }
+    }
+
+    /// Die Tafeln schließen von außen nach innen, zum Start springt alles auf Grün.
+    fn start_lights(&self, time: f32, view: &effects::ViewFx, out: &mut Vec<Spark>) {
+        if time > 5. {
+            return;
+        }
+        let on = start_lamps_lit(time);
+        let col = if time >= 0. { Vec3::new(0.25, 4.2, 2.0) } else { Vec3::new(5.2, 0.35, 0.15) };
+        for b in &self.lamps {
+            for (k, lit) in on.iter().enumerate() {
+                if *lit {
+                    let p = b.at + b.right * (b.size * 2.7 * (k as f32 - 2.));
+                    quad(out, view.cam(), p, view.up * b.size * 1.15, b.size * 1.15, col + Vec3::splat(0.6), 1.7);
+                    quad(out, view.cam(), p, view.up * b.size * 3.4, b.size * 3.4, col, 0.42);
+                }
+            }
         }
     }
 
@@ -1077,8 +1142,9 @@ impl App {
             let hurt = s.last_hit.map_or(0.0, |(_, t)| (1.0 - (r.time - t) * 4.0).clamp(0.0, 1.0));
             sc.ships.push(ShipDraw { craft: s.craft, model: model(p.right, p.up, p.fwd, p.pos), hurt, visible: true });
             engines[i] = self.motion[i].engine(s, &self.save);
-            sc.glows.push((p.pos - p.fwd * 4.0 + p.up * 0.4, engines[i].light, engines[i].color));
+            sc.glows.push((p.pos - p.fwd * 4.0 + p.up * 0.4, engines[i].light * if s.boost_t > 0. { 1.7 } else { 1.2 }, engines[i].color));
         }
+        if self.save.effects.collisions { sc.glows.extend(self.show.lights()); }
         if let (Some((c, g)), true) = (&self.ghost, r.time > 0.0) {
             if let Some([s, x, h, yaw]) = ghost_sample(g, r.time) {
                 let (p, t, n, rr) = surface(&r.track, s, x, h + 0.55);
@@ -1101,13 +1167,13 @@ impl App {
                 let s = &r.ships[i];
                 let racing = s.active() && (s.finish.is_none() || self.auto) && r.time >= 0.0;
                 let fx = self.motion[i].camera(&self.save, racing);
-                let sh = if self.save.reduced_motion { 0.0 } else { c.shake * c.shake * 0.115 };
+                let sh = if self.save.reduced_motion { 0.0 } else { c.shake * c.shake * 0.19 };
                 let t = self.time;
                 let rr = c.fwd.cross(c.up).normalize();
                 let cam = c.pos + rr * (t * 71.0).sin() * sh + c.up * (t * 93.0).cos() * sh;
                 let pitch = if s.finish.is_some() && !self.auto || !s.active() { 0.0 } else { [0.10, 0.14, 0.02][self.save.cam.min(2)] };
                 let fwd = (c.fwd - c.up * (pitch - fx.pitch)).normalize();
-                let up = (c.up + rr * fx.bank).normalize();
+                let up = (c.up + rr * (fx.bank + (t * 57.0).sin() * sh * 0.07)).normalize();
                 let skip = (self.save.cam == 2 && s.active() && s.finish.is_none()).then_some(i);
                 let warn = if s.active() && s.energy < 25.0 && s.finish.is_none() { (1.0 - s.energy / 25.0) * if self.save.reduced_motion { 0.55 } else { 0.6 + 0.4 * (t * 9.0).sin() } } else { 0.0 };
                 let focus = s.vs.max(0.0) * 0.12 + 30.0;
@@ -1117,12 +1183,20 @@ impl App {
             let fov = c.fov;
             if sc.sparks.len() == v { sc.sparks.push(Vec::with_capacity(2048)); }
             let sp = &mut sc.sparks[v];
-            let view = effects::ViewFx::new(&self.save, cam, fwd);
+            let mut view = effects::ViewFx::new(&self.save, cam, fwd);
+            view.up = up;
+            // Rauch zuerst, Leuchtendes darüber
+            self.show.draw(&view, true, self.save.effects.collisions, sp);
+            let vel = if c.watching { Vec3::ZERO } else { let s = &r.ships[self.me(v)]; r.track.at(s.s).t * s.vs };
+            self.show.weather(r.track.env, &view, vel, r.time + 10., &self.save, sp);
+            if !self.save.reduced_motion { self.show.lightning(&view, sp); }
+            self.start_lights(r.time, &view, sp);
             for (k, ship) in r.ships.iter().enumerate() {
                 if skip == Some(k) || !ship.active() { continue; }
                 self.motion[k].draw(&view, &self.frame_poses[k], &self.nozzles[ship.craft],
                     engines[k], (r.time + r.lag) * 22.0 + k as f32, sp);
             }
+            self.show.draw(&view, false, self.save.effects.collisions, sp);
             for particle in &self.parts {
                 view.particle(sp, particle, self.save.effects.collisions);
             }
@@ -1401,20 +1475,34 @@ fn model(r: Vec3, u: Vec3, f: Vec3, p: Vec3) -> Mat4 {
     Mat4::from_cols(r.extend(0.0), u.extend(0.0), f.extend(0.0), p.extend(1.0))
 }
 
-fn quad(o: &mut Vec<Spark>, cam: Vec3, c: Vec3, ax: Vec3, w: f32, col: Vec3, al: f32) {
+/// Welche der fünf Startlampen brennen: 3 außen, 2 dazu, 1 alle. Beim Start alle in Grün.
+fn start_lamps_lit(time: f32) -> [bool; 5] {
+    let n = (-time).ceil();
+    std::array::from_fn(|k| n <= [3., 2., 1., 2., 3.][k])
+}
+
+/// Zur Kamera gedrehte Fläche. `kind` wählt die Form im Shader: 0 Schein, 1 Flamme, 2 Ring,
+/// 3 Rauch, 4 Linsenstrich, 5 Düsenfeuer. `seed` 0 bis 7 variiert das Muster.
+#[allow(clippy::too_many_arguments)]
+fn sprite(o: &mut Vec<Spark>, cam: Vec3, c: Vec3, ax: Vec3, w: f32, col: Vec3, al: f32, kind: u32, seed: u32) {
     let side = ax.cross(cam - c).normalize_or_zero() * w;
-    let v = |p: Vec3, x: f32, y: f32| Spark { p: p.into(), uv: [x, y], c: [col.x, col.y, col.z, al] };
+    let v = |p: Vec3, x: f32, y: f32| Spark { p: p.into(), uv: [x + 4. * kind as f32, y + 4. * seed as f32], c: [col.x, col.y, col.z, al] };
     let q = [v(c - ax - side, -1., -1.), v(c - ax + side, 1., -1.), v(c + ax + side, 1., 1.), v(c + ax - side, -1., 1.)];
     o.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);
 }
 
+fn quad(o: &mut Vec<Spark>, cam: Vec3, c: Vec3, ax: Vec3, w: f32, col: Vec3, al: f32) {
+    sprite(o, cam, c, ax, w, col, al, 0, 0);
+}
+
 fn flame(o: &mut Vec<Spark>, cam: Vec3, p: Vec3, d: Vec3, r: f32, pw: f32, c: Vec3) {
-    let l = r * 7.0 * pw;
-    quad(o, cam, p + d * l * 0.42, d * l * 0.62, r * 1.5, c * 2.6, 1.0);
-    quad(o, cam, p + d * l * 0.2, d * l * 0.3, r * 0.85, c + Vec3::splat(1.6), 1.5);
+    let l = r * 7.6 * pw;
+    sprite(o, cam, p + d * l * 0.5, d * l * 0.5, r * 1.9, c * 4.2, 1.0, 1, 0);
+    quad(o, cam, p + d * l * 0.2, d * l * 0.3, r * 0.8, c + Vec3::splat(2.2), 1.6);
     let v = (cam - p).normalize_or(Vec3::Y);
     let u = v.any_orthonormal_vector();
-    quad(o, cam, p, u * r * 3.4, r * 3.4, c, 0.42 * pw);
+    let size = r * (2.3 + 1.0 * pw);
+    sprite(o, cam, p + v * 0.15, u * size, size, c * 1.5, 0.75 * pw, 5, 0);
 }
 
 impl eframe::App for App {
@@ -1540,6 +1628,7 @@ impl eframe::App for App {
             self.update_poses();
             if !still {
                 self.trail_update();
+                self.show_update(sim_dt);
                 self.cameras(dt);
             } else if self.cams.iter().any(|cam| cam.fresh) {
                 self.cameras(0.0);
@@ -1551,6 +1640,7 @@ impl eframe::App for App {
         let storm = self.race.as_ref().is_some_and(|r| r.track.env == Env::Storm);
         if storm && !still && self.rng.next() < dt * 0.35 {
             self.flash = self.rng.range(0.5, 1.4);
+            self.show.strike();
         }
 
         // Ton

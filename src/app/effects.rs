@@ -1,12 +1,14 @@
 //! Rein visuelle Historie. Antrieb und Kamera lesen dieselben geglätteten
 //! Signale. Keine Eingaben, Schreibzugriffe auf Race oder eigenen Spieluhren.
-use super::{Particle, flame, quad};
+use super::{Particle, flame, quad, sprite};
 use crate::render::Spark;
 use crate::save::Save;
 use crate::sim::{Pose, Ship};
 use crate::track::{Rng, smooth};
 use glam::Vec3;
 use std::collections::VecDeque;
+
+pub(super) mod show;
 
 const SAMPLES: usize = 24;
 pub(super) const CONTACT_LIMIT: usize = 160;
@@ -269,6 +271,17 @@ impl Motion {
                 let glow = (0.21 + 0.28 * s.boost + 0.10 * s.pad + 0.14 * s.kick) * view.trails;
                 self.ribbon(out, view, n, at, length, r * 1.35, color, glow);
             }
+            let burst = s.boost.max(s.pad * 0.6).max(s.kick * 0.7) * view.trails.min(1.2);
+            if near && burst > 0.05 {
+                // Stoßwellenknoten im Strahl und ein Linsenstrich an der Düse
+                let hot = color * 1.6 + Vec3::new(1.6, 1.9, 2.4);
+                for k in 0..4 {
+                    let q = r * (0.62 - 0.11 * k as f32);
+                    let p = at - p.fwd * (r * (1.5 + 1.75 * k as f32) * (1. + 0.03 * (phase * 1.7).sin()));
+                    quad(out, view.cam, p, view.up * q, q, hot, burst * (0.6 - 0.11 * k as f32));
+                }
+                sprite(out, view.cam, at, view.up * r * 5., r * 5., color * 1.5, 0.3 * burst, 4, 0);
+            }
         }
         if near && view.speed > 0. && (s.drift > 0.01 || s.kick > 0.01) {
             let col = Vec3::new(1., 0.40, 0.11).lerp(Vec3::new(0.14, 1., 0.84), s.kick);
@@ -350,6 +363,7 @@ pub(super) struct CameraFx {
 pub(super) struct ViewFx {
     cam: Vec3,
     fwd: Vec3,
+    pub(super) up: Vec3,
     trails: f32,
     speed: f32,
     range: f32,
@@ -357,10 +371,14 @@ pub(super) struct ViewFx {
 }
 
 impl ViewFx {
+    pub(super) fn cam(&self) -> Vec3 {
+        self.cam
+    }
     pub(super) fn new(save: &Save, cam: Vec3, fwd: Vec3) -> Self {
         Self {
             cam,
             fwd,
+            up: fwd.any_orthonormal_vector(),
             trails: save.effects.trails.gain(),
             speed: save.effects.speed.gain(),
             range: [135., 205., 285.][save.quality.min(2)],
