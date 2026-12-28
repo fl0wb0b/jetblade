@@ -5,7 +5,7 @@ out vec4 oCol;
 uniform sampler2D uRock, uHull, uFacade, uDeck;
 uniform sampler2DShadow uShadow, uFarShadow;
 uniform mat4 uShadowM, uFarM;
-uniform int uFar;
+uniform int uFar, uVeil;
 uniform vec3 uAccA, uAccB;
 uniform float uFog, uLamps, uGlowGain, uHurt;
 uniform vec4 uGlowP[8];
@@ -51,6 +51,8 @@ void main() {
     int m = int(vM + 0.5);
     vec3 n = normalize(vN), v = normalize(uCam - vW);
     float dist = length(uCam - vW);
+    // Gleiter direkt vor der Kamera werden gerastert durchsichtig, damit die Bahn sichtbar bleibt
+    if (uVeil == 1 && smoothstep(3.0, 7.0, dist) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
     if (m != 6 && m != 10 && dot(n, v) < 0.0 && m != 4) n = -n;
     vec3 alb = max(vC, vec3(0.0)), emi = vec3(0.0);
     float rough = 0.5, metal = 0.0, coat = 0.0, sss = 0.0;
@@ -165,7 +167,7 @@ void main() {
                     alb = base * (0.55 + 0.9 * texture(uDeck, vec2(x, s) / 24.0).g) * (0.88 + 0.14 * seg);
                     alb *= (0.90 + 0.17 * tone) * (0.86 + 0.28 * grit) * (1.0 - 0.42 * smoothstep(0.18, 0.55, wear)) * (1.0 - 0.62 * gap);
                     // Glatter Belag: spiegelt flach gesehen Himmel und Lichter
-                    rough = 0.34 + 0.3 * grit + 0.2 * gap; coat = 0.9 * (1.0 - 0.6 * gap);
+                    rough = 0.42 + 0.3 * grit + 0.2 * gap; coat = 0.6 * (1.0 - 0.6 * gap);
                     alb = mix(alb, mix(lb * 0.55, vec3(0.85), 0.12), sh1 * 0.85);
                     alb = mix(alb, mix(vec3(0.88), la * 0.75, chk), cb);
                     alb = mix(alb, vec3(0.9), max(mid, arrow * 0.8));
@@ -295,7 +297,8 @@ void main() {
         vec3 d = uGlowP[i].xyz - vW;
         float q = dot(d, d);
         vec3 ld = d / sqrt(q + 0.01);
-        float att = uGlowP[i].w / (1.0 + q * 0.16) * (uStyle == 3 ? 1.0 : 0.35);
+        // Sättigung, sonst wird die Bahn unter mehreren Triebwerken weiß
+        float att = min(uGlowP[i].w / (1.0 + q * 0.16), 2.6) * (uStyle == 3 ? 1.0 : 0.6);
         if (m == 0 || m == 2) att *= 0.10;
         col += uGlowC[i] * att * (alb * max(dot(n, ld), 0.0) * 0.8 + pow(max(dot(r, ld), 0.0), mix(60.0, 6.0, rough)) * coat * 0.9);
     }

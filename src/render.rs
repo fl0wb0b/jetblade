@@ -317,11 +317,9 @@ out vec2 vUV;
 void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUV = p; gl_Position = vec4(p * 2.0 - 1.0, 1.0, 1.0); }";
 const ADD_V: &str = "#version 330 core
 layout(location=0) in vec3 aP; layout(location=1) in vec2 aUV; layout(location=2) in vec4 aC;
-uniform mat4 uVP; out vec2 vUV; out vec4 vC;
-void main() { vUV = aUV; vC = aC; gl_Position = uVP * vec4(aP, 1.0); }";
-const ADD_F: &str = "#version 330 core
-in vec2 vUV; in vec4 vC; out vec4 o;
-void main() { float d = dot(vUV, vUV); float a = exp(-d * 3.6) - 0.027; o = vec4(vC.rgb * max(a, 0.0) * vC.a, 0.0); }";
+uniform mat4 uVP; out vec2 vUV; out vec4 vC; flat out ivec2 vK;
+void main() { vec2 k = floor((aUV + 2.0) / 4.0); vK = ivec2(k); vUV = aUV - 4.0 * k; vC = aC; gl_Position = uVP * vec4(aP, 1.0); }";
+const ADD_F: &str = include_str!("shaders/spark.frag");
 const DEPTH_F: &str = "#version 330 core
 void main() {}";
 
@@ -571,6 +569,7 @@ impl Renderer {
             self.lit.f(gl, "uLamps", look.lamps);
             self.lit.f(gl, "uGlowGain", 1.0);
             self.lit.f(gl, "uHurt", 0.0);
+            self.lit.i(gl, "uVeil", 0);
             let mut near: Vec<&(Vec3, f32, Vec3)> = Vec::new();
             if !s.showroom {
                 near.extend(s.glows.iter());
@@ -590,6 +589,7 @@ impl Renderer {
             gl.uniform_4_f32_slice(self.lit.u.get("uGlowP"), &gp);
             gl.uniform_3_f32_slice(self.lit.u.get("uGlowC"), &gc);
             Self::draw(gl, mesh, &vp);
+            self.lit.i(gl, "uVeil", !s.showroom as i32);
             for (i, sh) in ships {
                 if !sh.visible || v.skip == Some(i) {
                     continue;
@@ -644,8 +644,10 @@ impl Renderer {
             if let Some(sparks) = s.sparks.get(idx).filter(|x| !x.is_empty()) {
                 gl.enable(glow::BLEND);
                 gl.blend_equation(glow::FUNC_ADD);
-                gl.blend_func(glow::ONE, glow::ONE);
+                // Leuchtendes hat Deckkraft 0 und addiert sich, Rauch deckt. Die Tiefe im Alphakanal bleibt.
+                gl.blend_func_separate(glow::ONE, glow::ONE_MINUS_SRC_ALPHA, glow::ZERO, glow::ONE);
                 gl.use_program(Some(self.add.p));
+                self.add.f(gl, "uTime", s.time % 1000.0);
                 self.add.m(gl, "uVP", vp);
                 gl.bind_vertex_array(Some(self.stream.0));
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.stream.1));

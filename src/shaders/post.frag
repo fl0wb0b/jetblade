@@ -60,7 +60,7 @@ vec3 airflow(vec3 c, vec2 d) {
     float wake = 1.0 - smoothstep(0.0, width * 0.32, abs(abs(wave) - 0.075));
     wake *= uFlow.z * (0.76 + 0.24 * sin(29.0 * x - 9.0 * uTime));
     vec3 tint = mix(vec3(0.64, 0.88, 1.0), vec3(1.0, 0.85, 0.55), min(uFlow.y, 1.0));
-    c = mix(c, tint, edge * (0.30 * streak + 0.035 * uFlow.y));
+    c = mix(c, tint, edge * (0.50 * streak + 0.05 * uFlow.y));
     return mix(c, vec3(0.10, 0.98, 0.84), edge * wake * 0.48);
 }
 
@@ -116,7 +116,7 @@ void main() {
     } else {
         vec2 d = vUV - vec2(0.5, 0.52);
         float r = dot(d, d);
-        float b = min(uFlow.x, 1.4) * smoothstep(0.055, 0.44, r) * 0.058;
+        float b = min(uFlow.x, 1.4) * smoothstep(0.055, 0.44, r) * 0.072;
         float j = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
         vec3 c = vec3(0.0);
         float ca = 0.0012 * r * 4.0 + b * 0.05;
@@ -129,7 +129,7 @@ void main() {
             c.b += texture(uTex, u + d * ca).b;
         }
         c = min(c / float(N), vec3(40.0));
-        c += texture(uBloom, vUV).rgb * (uStyle == 3 ? 0.16 : (uStyle == 0 ? 0.08 : 0.055));
+        c += texture(uBloom, vUV).rgb * (uStyle == 3 ? 0.19 : (uStyle == 0 ? 0.115 : 0.075));
         if (uStyle == 1) { // Tuschelinie aus Tiefensprüngen
             vec2 w = uPx * 1.5;
             float z = texture(uTex, vUV).a;

@@ -59,6 +59,12 @@ fn profiles_timing_and_individual_steps() {
 }
 
 #[test]
+fn start_lamps_close_inwards_and_all_turn_green_at_go() {
+    let lit = |t: f32| crate::app::start_lamps_lit(t).iter().filter(|x| **x).count();
+    assert_eq!([-3.9, -2.9, -1.9, -0.9, 0.0, 0.5].map(lit), [0, 2, 4, 5, 5, 5]);
+}
+
+#[test]
 fn countdown_edges_are_single_and_shared() {
     for mode in [Mode::Time, Mode::Duel] {
         let mut r = field(mode);

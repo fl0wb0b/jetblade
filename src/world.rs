@@ -117,6 +117,34 @@ pub fn ground_height(e: Env, p: Vec2, d: f32, low: f32) -> f32 {
     if h > cap { h + (cap - h) * w.max(smooth(200.0, 120.0, d)) } else { h }
 }
 
+/// Startampel: fünf Lampen nebeneinander, Blick zum Feld.
+pub struct LampBoard {
+    pub at: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub size: f32,
+}
+
+/// Zuerst die große Tafel am Starttor, danach paarweise links und rechts Wiederholer am Startfeld.
+pub fn start_lamps(tr: &Track) -> Vec<LampBoard> {
+    let n = tr.samples.len();
+    let s = &tr.samples[1];
+    let mut v = vec![LampBoard { at: s.pos + s.u * 13.2 - s.t * 1.2, right: s.r, up: s.u, size: 0.95 }];
+    for back in [58.0f32, 130.0, 202.0, 262.0] {
+        let s = &tr.samples[n - 1 - (back / tr.step) as usize];
+        for side in [-1.0f32, 1.0] {
+            v.push(LampBoard { at: s.pos + s.r * side * (s.half + 4.6) + s.u * 7.4, right: s.r, up: s.u, size: 0.52 });
+        }
+    }
+    v
+}
+
+/// Füße des Starttors und die Richtung nach oben.
+pub fn gate_feet(tr: &Track) -> ([Vec3; 2], Vec3) {
+    let s = &tr.samples[1];
+    ([-1.0f32, 1.0].map(|d| s.pos + s.r * d * (s.half + 3.0)), s.u)
+}
+
 pub struct World {
     pub solid: Mesh,
     pub look: Look,
@@ -424,6 +452,7 @@ fn furniture(m: &mut Mesh, tr: &Track, near: &Near, env: Env) {
         }
     }
     let top = gate(m, 1, 1.5);
+    scenery::lamp_boards(m, tr);
     let s = &tr.samples[1];
     // Startanzeige: Schachband
     for c in 0..16 {
@@ -836,6 +865,7 @@ mod tests {
             assert!(scenery::vista(tr, &near).is_some(), "{} ohne Wahrzeichen", tr.name);
             let mut own = Mesh::default();
             scenery::trackside(&mut own, tr);
+            scenery::lamp_boards(&mut own, tr);
             let whole = build(tr).solid;
             assert!(whole.v.iter().all(|v| v.p.iter().chain(&v.n).chain(&v.c).all(|x| x.is_finite())), "{}", tr.name);
             assert!(whole.i.len() / 3 < 950_000, "{} hat {} Dreiecke", tr.name, whole.i.len() / 3);

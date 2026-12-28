@@ -779,6 +779,32 @@ pub fn trackside(m: &mut Mesh, tr: &Track) {
     }
 }
 
+/// Gehäuse der Startampel. Das Licht darin zeichnet das Spiel.
+pub fn lamp_boards(m: &mut Mesh, tr: &Track) {
+    for (k, b) in start_lamps(tr).iter().enumerate() {
+        let z = b.right.cross(b.up);
+        let (w, h) = (b.size * 7.4, b.size * 1.55);
+        // `z` zeigt zum Feld oder davon weg, je nach Händigkeit der Bahn: Blende auf beiden Seiten
+        m.oriented_box(b.at, b.right * w, b.up * h, z * b.size * 0.35, Vec3::splat(0.035), M_METAL);
+        for (o, x, y) in [(b.up * h, b.right * w, b.up * 0.07), (-b.up * h, b.right * w, b.up * 0.07), (b.right * w, b.right * 0.07, b.up * h), (-b.right * w, b.right * 0.07, b.up * h)] {
+            m.oriented_box(b.at + o, x, y, z * b.size * 0.42, STEEL, M_METAL);
+        }
+        for j in 0..5 {
+            let c = b.at + b.right * (b.size * 2.7 * (j as f32 - 2.0));
+            for s in [-1.0f32, 1.0] {
+                hoop(m, c + z * s * b.size * 0.4, b.right, b.up, b.size, b.size * 0.09, b.size * 0.12, 20, |_| (STEEL * 1.3, M_METAL));
+            }
+        }
+        if k == 0 {
+            for s in [-0.7f32, 0.7] {
+                beam(m, b.at + b.right * w * s + b.up * h, b.at + b.right * w * s + b.up * (h + 2.4), 0.16, STEEL, M_METAL);
+            }
+        } else {
+            beam(m, b.at - b.up * 11.0, b.at - b.up * h, 0.24, STEEL, M_METAL);
+        }
+    }
+}
+
 /// Tor über der Bahn: Doppelpfeiler, geschwungener Träger, Anzeigeband. Durchfahrt bleibt bei 9,98 m mal `big`.
 pub fn gate(m: &mut Mesh, s: &crate::track::Sample, big: f32) -> Vec3 {
     let (w, h) = (s.half + 2.6, 11.0 * big);

@@ -235,6 +235,7 @@ fn labels_and_speed_fit_each_viewport_with_identical_craft() {
                             panel.timing(&r, s);
                             panel.speed(&r, s, &state);
                             panel.power(&r, s, &state);
+                            panel.rear(&r, s);
                             let rect = panel.map_box();
                             assert!(frame.contains_rect(rect));
                         }
