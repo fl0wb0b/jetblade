@@ -18,7 +18,7 @@ lipo -create -output "$app/Contents/MacOS/jetblade" \
 cp paket/symbol.icns "$app/Contents/Resources/symbol.icns"
 sed "s/VERSION/$version/g" paket/Info.plist > "$app/Contents/Info.plist"
 cp assets/sound/HERKUNFT.txt assets/fonts/OFL.txt "$app/Contents/Resources/"
-cp assets/sound/HERKUNFT.txt assets/fonts/OFL.txt "$ordner/"
+cp assets/sound/HERKUNFT.txt assets/fonts/OFL.txt docs/release/DRITTANBIETER*.txt "$ordner/"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ditto -c -k --keepParent "$ordner" "$aus/Jetblade-mac.zip"

@@ -1,4 +1,4 @@
-# Baut und testet das Spiel für Mac und Windows. Veröffentlicht nichts:
+# Baut und testet das Spiel für Mac, Windows und Linux. Veröffentlicht nichts:
 # Die fertigen Dateien liegen danach beim jeweiligen Lauf unter "Artifacts".
 name: Bauen
 on:
@@ -34,10 +34,25 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force fertig/Jetblade-windows
           Copy-Item target/release/jetblade.exe fertig/Jetblade-windows/Jetblade.exe
-          Copy-Item assets/sound/HERKUNFT.txt, assets/fonts/OFL.txt fertig/Jetblade-windows
+          Copy-Item assets/sound/HERKUNFT.txt, assets/fonts/OFL.txt, docs/release/DRITTANBIETER.txt fertig/Jetblade-windows
           Compress-Archive fertig/Jetblade-windows fertig/Jetblade-windows.zip
       - uses: actions/upload-artifact@v7
         with:
           name: Jetblade-windows
           path: fertig/Jetblade-windows.zip
+          if-no-files-found: error
+  linux:
+    # Ältere Ubuntu-Fassung, damit die Datei auch mit älterer glibc startet
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --locked
+      - run: bash paket/linux.sh fertig
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Jetblade-linux
+          path: fertig/Jetblade-linux.tar.gz
           if-no-files-found: error

@@ -20,7 +20,7 @@ Weitere Builds derselben Teststufe zählen den letzten Zahlenblock hoch. `-dev` 
 
 ## Stand wechseln und prüfen
 
-1. Nur `[package].version` in `Cargo.toml` ändern. Die zugehörige Version des lokalen Pakets in `Cargo.lock` nachführen, etwa mit `cargo check --offline` bei vollständigem Cache. Für Linux eine separate Prüfkopie mit eframe/x11 und eigenem Prüf-Lockfile verwenden. Das Produktionsmanifest bleibt unverändert.
+1. Nur `[package].version` in `Cargo.toml` ändern. Die zugehörige Version des lokalen Pakets in `Cargo.lock` nachführen, etwa mit `cargo check --offline` bei vollständigem Cache. Linux ist im Manifest über einen eigenen eframe-Eintrag mit X11 und Wayland enthalten.
 2. `git diff -- Cargo.toml Cargo.lock` prüfen. Bei einem reinen Versionswechsel bleiben alle Abhängigkeiten gleich.
 3. `cargo check --locked` und `cargo test --release --locked` ausführen. Auf dem Titelbildschirm und im Hauptmenü unten rechts den Stand prüfen.
 

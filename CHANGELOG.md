@@ -1,10 +1,14 @@
 # Jetblade · Racing Experience Update
 
-**v0.2.0-rc.1 · 28. Dezember 2026 · interner Kandidat**
+**v0.2.0 · 28. Dezember 2026**
 
 Vergleich mit der letzten öffentlichen Version [v0.1.1](https://github.com/fl0wb0b/jetblade/releases/tag/v0.1.1) auf `99baae379a9ba34d51397dc19dd31584b88ca75f`. Die zehn integrierten Pakete reichen bis [main auf ce80f71](https://github.com/fl0wb0b/jetblade/compare/99baae379a9ba34d51397dc19dd31584b88ca75f...ce80f71bcef962fa07be1a4f681f8f8ec321da26). Die Nummern in Klammern verweisen auf die Nachweise unten.
 
 Die fünf Modi, 30 Gleiter und zwölf festen Strecken gab es bereits in v0.1.1. Dieser Stand verändert vor allem Auswahl, Darstellung, Rückmeldung und den Ablauf eines Rennwochenendes.
+
+## Plattformen
+
+- Neben Windows und macOS gibt es erstmals ein Paket für Linux x64 mit X11 und Wayland. Spielcode und Regeln entsprechen v0.2.0-rc.1.
 
 ## Spielerlebnis
 

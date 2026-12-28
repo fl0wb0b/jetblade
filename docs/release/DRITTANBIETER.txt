@@ -1,4 +1,4 @@
-Jetblade / v0.2.0-rc.1 / Drittanbieterhinweise für Windows x64
+Jetblade / v0.2.0 / Drittanbieterhinweise für Windows x64
 
 146 externe Paketversionen aus den Windows-Metadaten einschließlich Build-Abhängigkeiten.
 Die Liste ist weiter gefasst als der Inhalt der ausführbaren Datei.
