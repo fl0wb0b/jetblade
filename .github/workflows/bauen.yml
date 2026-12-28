@@ -5,6 +5,9 @@ name: Bauen
 on:
   push:
     branches: [main]
+  # Prüft vor dem Merge. Reine Doku und Skills brauchen keinen Build.
+  pull_request:
+    paths-ignore: ['**.md', '.claude/**']
   workflow_dispatch:
     inputs:
       entwurf:
@@ -13,6 +16,10 @@ on:
         default: false
 permissions:
   contents: read
+# Ein neuer Stand im selben Pull Request löst den alten Lauf ab
+concurrency:
+  group: bauen-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   mac:
     runs-on: macos-latest
