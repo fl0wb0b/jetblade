@@ -185,6 +185,9 @@ pub struct Save {
     pub craft: [usize; 2],
     pub tune: [f32; 2],
     pub cam: usize,
+    /// Name in der Lobby und zuletzt eingegebene Adresse
+    pub pilot: String,
+    pub table: String,
     pub records: BTreeMap<String, Record>,
     /// Beste Cup-Platzierung je Cup und Schwierigkeit
     pub cups: BTreeMap<String, usize>,
@@ -192,7 +195,7 @@ pub struct Save {
 
 impl Default for Save {
     fn default() -> Self {
-        Save { preserve_source: false, music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, arcade: ArcadeSettings::default(), hud: HudSettings::default(), effects: Effects::default(), presentation: Presentation::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, records: BTreeMap::new(), cups: BTreeMap::new() }
+        Save { preserve_source: false, music: 0.6, sfx: 0.8, quality: 2, style: 0, level: 0, fullscreen: false, reduced_motion: false, arcade: ArcadeSettings::default(), hud: HudSettings::default(), effects: Effects::default(), presentation: Presentation::default(), craft: [0, 10], tune: [0.5; 2], cam: 0, pilot: String::new(), table: String::new(), records: BTreeMap::new(), cups: BTreeMap::new() }
     }
 }
 
@@ -265,6 +268,8 @@ impl Save {
         s.quality = s.quality.min(2);
         s.style = s.style.min(3);
         s.cam = s.cam.min(2);
+        s.pilot = s.pilot.chars().take(crate::net::NAME).collect();
+        s.table = s.table.chars().take(80).collect();
         s.music = s.music.clamp(0.0, 1.0);
         s.sfx = s.sfx.clamp(0.0, 1.0);
         for tune in &mut s.tune {

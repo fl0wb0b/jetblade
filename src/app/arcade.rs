@@ -43,7 +43,7 @@ enum Action {
 }
 use Action::*;
 
-const ITEMS: [Item; 9] = [
+const ITEMS: [Item; 10] = [
     Item {
         label: "Cup fahren",
         description: "Sammle in vier Rennen Punkte für den Gesamtsieg.",
@@ -73,6 +73,12 @@ const ITEMS: [Item; 9] = [
         description: "Tretet am geteilten Bildschirm gegeneinander an.",
         shot: Pair,
         action: Play(Mode::Duel),
+    },
+    Item {
+        label: "Mehrspieler",
+        description: "Erstelle eine Lobby oder tritt per IP-Adresse bei.",
+        shot: Traffic,
+        action: Open(Screen::Online),
     },
     Item {
         label: "Bestzeiten",

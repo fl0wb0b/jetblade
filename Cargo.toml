@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 cpal = "0.18.2"
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "glow", "default_fonts"] }
 gilrs = "0.11.2"
 glam = "0.34.4"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

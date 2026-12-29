@@ -164,7 +164,7 @@ Die Versionsziele sind **Vorschläge**, keine bereits beschlossenen Release-Tags
 
 - [ ] **P1 | MUL-01:** Zweispieler-Splitscreen, gleiche Gleiterwahl, Fokuswechsel, Gamepad-Zuordnung und Ergebniswertung absichern (kritische Fixes bereits in M1).
 - [ ] **P2 | MUL-02:** Für drei/vier lokale Spieler Machbarkeit, Kamera/HUD und Performance testen; nur bei akzeptabler Spielbarkeit umsetzen.
-- [ ] **P2 | MUL-03:** Netzwerk-Prototyp für zwei Clients: authoritative Zustände oder geeignete Synchronisationsstrategie, Input-Latenz, Zustandsabgleich und Versionsprüfung.
+- [x] **P2 | MUL-03:** Netzwerk-Prototyp für zwei Clients: authoritative Zustände oder geeignete Synchronisationsstrategie, Input-Latenz, Zustandsabgleich und Versionsprüfung.
 - [ ] **P1 | MUL-04 (falls online freigegeben):** LAN/Online-Architektur, private Lobbys, Verbindungsabbrüche, Reconnect-Verhalten sowie Timeout- und Fehlermeldungen definieren.
 - [ ] **P3 | MUL-05:** Online-Bestenlisten und Austausch von Geistern nur nach Entscheidung über Hosting, Datenintegrität, Datenschutz, Moderation und laufende Kosten.
 

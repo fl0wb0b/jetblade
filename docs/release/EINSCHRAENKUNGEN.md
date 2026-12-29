@@ -15,6 +15,7 @@ Stand 29. Dezember 2026.
 | **Start und Speicher** | Erster Weltaufbau und Grafiktreiber können das erste Bild verzögern. Software-Rendering erlaubt keine belastbare Aussage über native Bildrate, langfristige Speicherbelegung oder dedizierten VRAM. |
 | **Gemeinsamer Spielstand** | Der portable Programmordner enthält keinen eigenen Fortschritt. Unterschiedliche Builds unter demselben Konto verwenden dieselbe Datei. Vor dem Vergleich bei beendetem Spiel sichern oder ein Testkonto nutzen. Alte Ghost-Zeiten ohne exakten Wert sind Näherungen. |
 | **macOS und Linux** | Beide Pakete werden automatisch gebaut und getestet, aber noch nicht auf echten Geräten abgenommen. Die Mac-App ist nicht notarisiert. |
+| **Mehrspieler** | Getestet mit nachgebildeter Leitung und auf einem Rechner, noch nicht zwischen zwei echten Anschlüssen. Der Host braucht übers Internet eine UDP-Freigabe für Port 47800. Die Verbindung ist nicht verschlüsselt. |
 | **Lizenz** | Für Code und Projektgrafiken ist keine eigene Projektlizenz ausgewiesen. Siehe [Lizenzübersicht](LIZENZEN.md). |
 
 Probleme bitte als [Fehlerbericht](FEHLERMELDUNG.md) festhalten.

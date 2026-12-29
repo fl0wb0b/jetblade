@@ -1,7 +1,8 @@
-**Neue Welten, Sound und Abräumer** · alle Gleiter und Karten neu gebaut, dazu neues Licht, neuer Ton, leuchtende Angriffe und ein endloser Abräumer.
+**Mehrspieler, neue Welten und Sound** · zusammen übers Netz fahren, alle Gleiter und Karten neu gebaut, dazu neues Licht, neuer Ton, leuchtende Angriffe und ein endloser Abräumer.
 
 ![Start und Rennen](https://raw.githubusercontent.com/fl0wb0b/jetblade/v0.3.0/docs/rennen.jpg)
 
+- **Mehrspieler (neu, noch in Erprobung):** Bis zu acht Spieler fahren im Heimnetz oder übers Internet, ohne Server und Konto. Einer erstellt die Lobby, die anderen treten per IP-Adresse bei. Alle brauchen diese Version. Die Anleitung steht in der [README](https://github.com/fl0wb0b/jetblade/blob/v0.3.0/README.md#mehrspieler-über-netzwerk-und-internet).
 - **Gleiter:** Alle 30 sind neu modelliert, mit Lufteinlässen, Klappen, Startnummern und fünf Ausstattungen je Grundform.
 - **Karten:** Jede der zwölf Strecken hat ein eigenes Wahrzeichen und eine neue Kulisse. Die Streckenverläufe sind gleich geblieben.
 - **Licht und Oberflächen:** weite Schatten, Sonnenstrahlen und echte Struktur auf Fahrbahn, Fels und Eis.

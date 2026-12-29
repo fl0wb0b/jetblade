@@ -110,10 +110,11 @@ fn title_press_cannot_click_a_menu_row_on_release() {
                     Mode::Duel
                 ][j]
             ),
-            (5, Open(Screen::Records))
-            | (6, Open(Screen::Options))
-            | (7, Open(Screen::Help))
-            | (8, Quit) => (),
+            (5, Open(Screen::Online))
+            | (6, Open(Screen::Records))
+            | (7, Open(Screen::Options))
+            | (8, Open(Screen::Help))
+            | (9, Quit) => (),
             _ => panic!("falsche Aktion für {j}"),
         }
     }
@@ -164,7 +165,7 @@ fn pad_start_and_navigation_do_not_activate_twice() {
         Some(Screen::Main)
     ));
     assert!(a.activate.is_none());
-    for (button, expected) in [(gilrs::Button::DPadUp, 8), (gilrs::Button::DPadDown, 0)] {
+    for (button, expected) in [(gilrs::Button::DPadUp, 9), (gilrs::Button::DPadDown, 0)] {
         let mut n = Nav::default();
         n.pad(button);
         a.intent(Screen::Main, &frame(1.), n, &mut sel);
@@ -234,9 +235,9 @@ fn quick_scrolling_defers_only_the_backdrop() {
         dy: 1,
         ..Default::default()
     };
-    for i in 1..=1001 {
+    for i in 1..=1002 {
         a.intent(Screen::Main, &frame(i as f64 * 0.02), n, &mut sel);
-        assert_eq!(sel, i % 9);
+        assert_eq!(sel, i % ITEMS.len());
         a.reel.tick(ITEMS[sel].shot, 0.02, false);
         assert_eq!(a.reel.live, Hero);
     }
@@ -276,8 +277,8 @@ fn scenes_follow_selection_without_mutating_the_race_or_graphics_options() {
                 2 => assert_eq!(n, 1),
                 3 => assert!(n >= 4),
                 4 => assert_eq!(n, 2),
-                6 => assert!(sc.showroom),
-                8 => assert_eq!(n, 0),
+                7 => assert!(sc.showroom),
+                9 => assert_eq!(n, 0),
                 _ => (),
             }
             assert!(sc.views[0].cam.is_finite() && sc.views[0].up.is_normalized());

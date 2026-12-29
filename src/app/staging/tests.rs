@@ -134,7 +134,7 @@ fn peak_is_per_step_not_per_frame() {
         let mut stats = Telemetry::new(&r);
         for _ in 0..(1800 / steps) {
             for _ in 0..steps {
-                r.step(&Default::default(), true);
+                r.step(&[Input::default(); 2], true);
                 stats.observe(&r);
             }
         }

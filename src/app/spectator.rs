@@ -16,7 +16,9 @@ impl Cam {
     }
 
     pub(super) fn spectate(&mut self, r: &Race, h: usize, reduced: bool, dt: f32) -> bool {
-        if r.mode != Mode::Duel {
+        // Im Duell der Zweite am Bildschirm, im Netzwerkrennen die übrigen Spieler
+        let guest = |s: &&Ship| s.seat.is_some() && s.human != Some(h);
+        if !r.ships.iter().any(|s| guest(&s)) {
             return false;
         }
         let racing = |s: &Ship| s.active() && s.finish.is_none();
@@ -24,7 +26,7 @@ impl Cam {
         if own.is_some_and(racing) {
             return false;
         }
-        let other = r.ships.iter().find(|s| s.human == Some(1 - h) && racing(s));
+        let other = r.ships.iter().find(|s| guest(s) && racing(s));
         // Reguläre Zielkamera des letzten Fahrers erhalten. Bestehende
         // Zuschaueransicht ohne gültiges Ziel bis zur Wertung stehen lassen.
         if other.is_none() && !self.watching && own.is_some_and(Ship::active) {

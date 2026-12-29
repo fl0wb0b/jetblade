@@ -105,6 +105,9 @@ impl Stage {
         self.elapsed = 0.;
         self.fresh = true;
     }
+    pub(super) fn show_race(&mut self) {
+        self.show(Page::Race);
+    }
     pub(super) fn awards(&self) -> bool {
         self.page == Page::Awards
     }
