@@ -25,6 +25,7 @@ pub(super) fn ship(
     power: f32,
 ) {
     sc.ships.push(ShipDraw {
+        edge: Default::default(),
         craft,
         model: m,
         hurt: 0.,

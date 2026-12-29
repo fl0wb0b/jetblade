@@ -137,6 +137,7 @@ impl App {
             let origin = base(rank) + Vec3::Y * (1.48 + 0.09 * (t * 1.4).sin());
             let m = model(f.cross(Vec3::Y), Vec3::Y, f, origin);
             sc.ships.push(ShipDraw {
+                edge: Default::default(),
                 craft: id,
                 model: m,
                 hurt: 0.,

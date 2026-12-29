@@ -6,6 +6,8 @@ uniform sampler2D uRock, uHull, uFacade, uDeck;
 uniform sampler2DShadow uShadow, uFarShadow;
 uniform mat4 uShadowM, uFarM;
 uniform int uFar, uVeil;
+uniform float uShell;
+uniform vec3 uEdgeL, uEdgeR; // Angriffsrand links und rechts
 uniform vec3 uAccA, uAccB;
 uniform float uFog, uLamps, uGlowGain, uHurt;
 uniform vec4 uGlowP[8];
@@ -54,6 +56,18 @@ void main() {
     // Gleiter direkt vor der Kamera werden gerastert durchsichtig, damit die Bahn sichtbar bleibt
     if (uVeil == 1 && smoothstep(3.0, 7.0, dist) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
     if (m != 6 && m != 10 && dot(n, v) < 0.0 && m != 4) n = -n;
+    // Angriffsrand: je Seite, zur Mitte hin auslaufend
+    vec3 edge = uEdgeR * smoothstep(0.1, 1.3, vL.x) + uEdgeL * smoothstep(0.1, 1.3, -vL.x);
+    float grazing = 1.0 - max(dot(n, v), 0.0);
+    if (uShell > 0.0) {
+        // außen am hellsten, damit ein klarer Saum um die Kontur steht
+        float veil = pow(grazing, 2.4) / (0.5 + 0.5 * uShell);
+        float flow = 0.8 + 0.3 * sin(vL.z * 3.0 + uTime * 26.0);
+        // Deckt halb und leuchtet: So bleibt die Farbe auch vor hellem Sand satt
+        float a = clamp(veil * flow * 0.6, 0.0, 1.0) * clamp(max(edge.r, max(edge.g, edge.b)) * 0.4, 0.0, 1.0);
+        oCol = vec4(edge * a * 0.42, a * 0.55);
+        return;
+    }
     vec3 alb = max(vC, vec3(0.0)), emi = vec3(0.0);
     float rough = 0.5, metal = 0.0, coat = 0.0, sss = 0.0;
 
@@ -303,6 +317,10 @@ void main() {
         col += uGlowC[i] * att * (alb * max(dot(n, ld), 0.0) * 0.8 + pow(max(dot(r, ld), 0.0), mix(60.0, 6.0, rough)) * coat * 0.9);
     }
     col += emi;
+    {
+        float rim = clamp(0.9 * smoothstep(0.45, 0.95, abs(vLN.x)) + 1.2 * pow(grazing, 2.0), 0.0, 1.0) * clamp(length(edge) * 0.3, 0.0, 1.0);
+        col = mix(col, edge * 0.55, rim * 0.7);
+    }
     if (uHurt < 0.0) { // Geistgleiter
         if (mod(floor(gl_FragCoord.x * 0.5) + floor(gl_FragCoord.y * 0.5), 2.0) < 1.0) discard;
         col = vec3(0.2, 1.0, 0.75) * (0.18 + 1.6 * fen);

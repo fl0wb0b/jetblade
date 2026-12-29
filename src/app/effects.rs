@@ -3,7 +3,7 @@
 use super::{Particle, flame, quad, sprite};
 use crate::render::Spark;
 use crate::save::Save;
-use crate::sim::{Pose, Ship};
+use crate::sim::{Attack, Pose, Ship};
 use crate::track::{Rng, smooth};
 use glam::Vec3;
 use std::collections::VecDeque;
@@ -112,6 +112,18 @@ pub(super) struct Motion {
     last_speed: f32,
     fov: f32,
     path: VecDeque<Sample>,
+    /// Leuchtstärke des Rands links und rechts und die Farbe des Angriffs
+    blade: [f32; 2],
+    heat: Vec3,
+}
+
+/// Je Angriff eine Farbe, damit man ihn auch beim Gegner sofort erkennt.
+fn attack_color(a: Attack) -> Vec3 {
+    match a {
+        Attack::Blade => Vec3::new(6.0, 0.75, 0.28),
+        Attack::Ram => Vec3::new(9.0, 1.6, 0.9),
+        Attack::Spin => Vec3::new(3.4, 0.7, 8.0),
+    }
 }
 
 impl Motion {
@@ -123,7 +135,14 @@ impl Motion {
             fov: state.fov(),
             kick: false,
             path: VecDeque::with_capacity(SAMPLES),
+            blade: [0.; 2],
+            heat: Vec3::ZERO,
         }
+    }
+
+    /// Randfarbe links und rechts für die Darstellung.
+    pub(super) fn edge(&self) -> [Vec3; 2] {
+        self.blade.map(|k| if k > 0.01 { self.heat * k } else { Vec3::ZERO })
     }
 
     pub(super) fn fov(&self, save: &Save) -> f32 {
@@ -144,6 +163,16 @@ impl Motion {
 
     // Aktionsflanken stammen aus dem 120-Hz-Schritt, unabhängig von der Bildrate.
     pub(super) fn step(&mut self, s: &Ship, dt: f32) {
+        // springt an, klingt weich aus
+        let attack = s.attack();
+        let power = |a: Attack| if a == Attack::Blade { 0.75 } else { 1. };
+        for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+            let goal = attack.map_or(0., |(a, on)| if on == 0. || on == side { power(a) } else { 0. });
+            self.blade[k] = ease(self.blade[k], goal, if goal > self.blade[k] { 30. } else { 9. }, dt);
+        }
+        if let Some((a, _)) = attack {
+            self.heat = attack_color(a);
+        }
         if !s.active() {
             self.path.clear();
             self.kick = false;
@@ -247,6 +276,8 @@ impl Motion {
         nozzles: &[(Vec3, f32)],
         engine: EngineLight,
         phase: f32,
+        // halbe Rumpfbreite
+        wide: f32,
         out: &mut Vec<Spark>,
     ) {
         let d = p.pos - view.cam;
@@ -256,6 +287,7 @@ impl Motion {
         }
         let s = self.state;
         let origin = Sample::new(p, 0.);
+        self.draw_blade(view, p, wide, phase, out);
         let color = engine.color;
         let power = engine.power * (1. + 0.035 * phase.sin());
         let near = dist < view.range * view.range;
@@ -299,6 +331,36 @@ impl Motion {
                     glow * view.speed,
                 );
             }
+        }
+    }
+
+    /// Lichtklinge an der Angriffsseite. Beim Drehangriff wird daraus ein Ring um den Gleiter.
+    fn draw_blade(&self, view: &ViewFx, p: &Pose, wide: f32, phase: f32, out: &mut Vec<Spark>) {
+        let [l, r] = self.blade;
+        let beat = 0.88 + 0.12 * (phase * 2.3).sin();
+        if l.min(r) > 0.02 {
+            let (k, size) = (l.min(r) * beat, wide + 1.5);
+            let x = p.up.any_orthonormal_vector();
+            for (grow, bright) in [(1.0, 0.9), (0.9, 0.45), (1.12, 0.3)] {
+                show::ring(out, p.pos, x * (size * grow), p.up.cross(x) * (size * grow), self.heat * 0.8 + Vec3::splat(0.5), k * bright);
+            }
+            return;
+        }
+        for (k, side) in [(l, -1.0f32), (r, 1.0)] {
+            if k < 0.02 {
+                continue;
+            }
+            // Klinge ragt schräg nach hinten aus der Flanke, dazu eine Leuchtspur von der Spitze
+            let k = k * beat;
+            let out_dir = (p.right * side - p.fwd * 0.35).normalize();
+            // etwas über der Mitte, sonst taucht sie in Schräglage in die Bahn
+            let root = p.pos + p.right * (side * wide * 0.72) - p.fwd * 0.6 + p.up * 0.55;
+            let at = root + out_dir * 1.25;
+            quad(out, view.cam, at, out_dir * 1.9, 0.62, self.heat, 0.75 * k);
+            quad(out, view.cam, at, out_dir * 1.6, 0.20, self.heat * 0.8 + Vec3::splat(2.), 1.3 * k);
+            quad(out, view.cam, at, out_dir * 1.4, 0.07, Vec3::splat(8.), 1.4 * k);
+            let n = Vec3::new(side * (wide * 0.72 + 2.4), 0.55, -1.4);
+            self.ribbon(out, view, n, p.pos + p.right * n.x + p.up * n.y + p.fwd * n.z, 9., 0.28, self.heat, 0.55 * k);
         }
     }
 

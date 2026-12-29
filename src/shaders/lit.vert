@@ -5,11 +5,12 @@ layout(location = 2) in vec2 aUV;
 layout(location = 3) in vec3 aC;
 layout(location = 4) in float aM;
 uniform mat4 uVP, uModel;
+uniform float uShell; // Lage der Leuchthülle, 0 = Rumpf selbst
 out vec3 vW, vN, vL, vLN, vC;
 out vec2 vUV;
 flat out float vM;
 void main() {
-    vec4 w = uModel * vec4(aP, 1.0);
+    vec4 w = uModel * vec4(aP + aN * uShell * 0.055, 1.0);
     vW = w.xyz;
     vN = mat3(uModel) * aN;
     vL = aP;

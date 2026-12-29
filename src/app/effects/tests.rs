@@ -218,6 +218,7 @@ fn ribbons_follow_curves_and_expire_on_exit_or_standstill() {
             &[(Vec3::new(1.0, 0., -2.), 0.4)],
             fx.engine(&s, save),
             0.,
+            2.,
             &mut batch,
         );
         batch
@@ -280,4 +281,31 @@ fn legacy_and_partial_saves_keep_records_and_controls() {
     assert_eq!(new.effects.speed, FxLevel::Subtle);
     assert_eq!(new.effects.trails, FxLevel::Normal);
     assert!(new.effects.dynamic_fov && !new.effects.collisions);
+}
+
+#[test]
+fn attack_edge_lights_the_right_side_and_fades() {
+    let mut s = ship();
+    s.vs = 200.;
+    let mut fx = Motion::new(&s);
+    assert_eq!(fx.edge(), [Vec3::ZERO; 2]);
+    s.lean = 1.;
+    for _ in 0..12 {
+        fx.step(&s, DT);
+    }
+    let [l, r] = fx.edge();
+    assert!(l == Vec3::ZERO && r.x > 2., "{l} {r}");
+    let brake = r;
+    s.lean = 0.;
+    s.spin_t = 0.5;
+    for _ in 0..24 {
+        fx.step(&s, DT);
+    }
+    let [l, r] = fx.edge();
+    assert!(l.z > 4. && r.z > 4. && l.z > brake.z, "rundum und andere Farbe: {l} {r}");
+    s.spin_t = 0.;
+    for _ in 0..120 {
+        fx.step(&s, DT);
+    }
+    assert_eq!(fx.edge(), [Vec3::ZERO; 2]);
 }

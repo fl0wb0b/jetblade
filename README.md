@@ -67,6 +67,8 @@ Mit Pfeilen oder WASD navigieren, mit Enter oder Leertaste bestätigen, mit Esc 
 | Nase heben / senken | S oder ↓ / Umschalt | S / X | ↓ / M | Linker Stick vertikal |
 | Pause | Esc | Esc | Esc | Start |
 
+**Angreifen:** Leuchtet dein Rand, machst du dort Schaden. Die gehaltene Luftbremse schneidet mit einer roten Klinge auf ihrer Seite, Rammen trifft härter, der violette Ring des Drehangriffs trifft rundum.
+
 **In der Kurve** lenkst du mit Luftbremse ein. Halte den Drift und lass die Luftbremse für einen Schub los. Ab Runde zwei kostet jeder Boost Energie. Grüne Streifen laden die Energie auf. Rote Blinkmarkierungen warnen vor fehlenden Banden. Im Flug hebt eine angezogene Nase den Gleiter länger an. C wechselt im Rennen die Kamera, V den Look.
 
 ### Duell am selben Bildschirm

@@ -346,7 +346,7 @@ impl Show {
 }
 
 /// Ring in einer festen Ebene statt zur Kamera gedreht.
-fn ring(o: &mut Vec<Spark>, c: Vec3, x: Vec3, y: Vec3, col: Vec3, al: f32) {
+pub(super) fn ring(o: &mut Vec<Spark>, c: Vec3, x: Vec3, y: Vec3, col: Vec3, al: f32) {
     let v = |a: f32, b: f32| Spark { p: (c + x * a + y * b).into(), uv: [a + 4. * RING as f32, b], c: [col.x, col.y, col.z, al] };
     let q = [v(-1., -1.), v(1., -1.), v(1., 1.), v(-1., 1.)];
     o.extend([q[0], q[1], q[2], q[0], q[2], q[3]]);

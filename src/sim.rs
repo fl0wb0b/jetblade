@@ -19,6 +19,8 @@ pub fn simulation_delta(dt: f32) -> f32 {
 const MAGNET: f32 = 62.0;
 /// Boost kostet Energie und geht nur, wenn genug da ist.
 pub const BOOST_COST: f32 = 14.0;
+/// Schaden der gehaltenen Luftbremse. Rammen macht 18, der Drehangriff 14.
+const BLADE_BLOW: f32 = 9.0;
 
 /// Drehrate bei vollem Einschlag: langsam wendig, schnell träge. Enge Kurven brauchen Luftbremse oder weniger Gas.
 fn turn_rate(v: f32) -> f32 {
@@ -111,6 +113,8 @@ pub struct Ship {
     pub last_hit: Option<(usize, f32)>,
     pub rail_cd: f32,
     pub gas: f32,
+    /// gehaltene Luftbremse: -1 links, 1 rechts
+    pub lean: f32,
     /// Balance Beschleunigung (0) … Höchsttempo (1)
     pub tune: f32,
     pub roll: f32,
@@ -136,6 +140,16 @@ pub struct Ship {
     rng: Rng,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Attack {
+    /// Drehangriff
+    Spin,
+    /// Luftbremse doppelt getippt
+    Ram,
+    /// Luftbremse gehalten: die ausgefahrene Kante schneidet
+    Blade,
+}
+
 impl Ship {
     pub fn speed(&self) -> f32 {
         (self.vs * self.vs + self.vx * self.vx).sqrt()
@@ -148,6 +162,20 @@ impl Ship {
     }
     pub fn active(&self) -> bool {
         self.state == State::Racing
+    }
+    /// Womit der Gleiter gerade Schaden macht, und auf welcher Seite: -1 links, 1 rechts, 0 rundum.
+    pub fn attack(&self) -> Option<(Attack, f32)> {
+        if !self.active() {
+            None
+        } else if self.spin_t > 0.0 {
+            Some((Attack::Spin, 0.0))
+        } else if self.ram_t > 0.0 {
+            Some((Attack::Ram, self.ram_dir.signum()))
+        } else if self.lean != 0.0 && self.vs > 60.0 {
+            Some((Attack::Blade, self.lean.signum()))
+        } else {
+            None
+        }
     }
 }
 
@@ -216,7 +244,7 @@ impl Race {
                 let x = if grid.len() == 1 { 0.0 } else { [-0.42f32, 0.42][i % 2] * track.at(s).half };
                 Ship {
                     craft: e.craft, human: e.human, s, lap: 0, x, h: 0.0, vh: 0.0, yaw: 0.0, vs: 0.0, vx: 0.0,
-                    steer: 0.0, energy: 100.0, boost_t: 0.0, pad_t: 0.0, ram_t: 0.0, ram_dir: 0.0, spin_t: 0.0, cool: 0.0,
+                    steer: 0.0, energy: 100.0, boost_t: 0.0, pad_t: 0.0, ram_t: 0.0, ram_dir: 0.0, spin_t: 0.0, lean: 0.0, cool: 0.0,
                     charge: false, draft: false, state: State::Racing, gone_t: 0.0, fall_off: Vec3::ZERO, fall_v: Vec3::ZERO,
                     lap_start: -1.0, laps: vec![], finish: None, place: i + 1, kos: 0, last_hit: None, rail_cd: 0.0, gas: 0.0,
                     tune: e.tune, roll: 0.0, pitch: 0.0, loft: false, drift: 0.0, kick_t: 0.0, strike: 0.0, sus: 0.0, sus_v: 0.0, slip: 0.0, lost: [0.0; 4], skill: e.skill, lane: rng.range(-0.75, 0.75), seek: rng.next(),
@@ -548,6 +576,7 @@ impl Race {
         sh.steer += (inp.steer - sh.steer) * resp * DT;
         let mut rate = sh.steer * turn_rate(sh.vs) * (0.94 + 0.12 * c.grip);
         let leaning = inp.lean != 0.0;
+        sh.lean = inp.lean;
         if leaning {
             // Luftbremse: zieht die Nase kräftig herum
             rate += inp.lean * if inp.lean * sh.steer > 0.05 { 0.95 } else { 0.45 };
@@ -879,6 +908,10 @@ impl Race {
                         blow += 14.0;
                         to.vx += dir * 17.0;
                     }
+                    if fresh && blow == 0.0 && matches!(from.attack(), Some((Attack::Blade, s)) if s * dir > 0.0) {
+                        blow += BLADE_BLOW;
+                        to.vx += dir * 11.0;
+                    }
                     if to.ram_t > 0.0 || to.spin_t > 0.0 {
                         dmg *= 0.35;
                         blow *= 0.35;
@@ -907,11 +940,13 @@ impl Race {
                     (dmg, blow)
                 };
                 let ((h1, b1), (h2, b2)) = (hurt(a, b, i, side), hurt(b, a, j, -side));
+                // Die Kante der Luftbremse trifft seltener als ein gezielter Angriff
+                let pause = |s: &Ship| if s.ram_t > 0.0 || s.spin_t > 0.0 { 0.35 } else { 0.7 };
                 if b1 > 0.0 {
-                    a.strike = 0.35;
+                    a.strike = pause(a);
                 }
                 if b2 > 0.0 {
-                    b.strike = 0.35;
+                    b.strike = pause(b);
                 }
                 force = force.max((h1 + h2) * 2.0);
                 if h1 > 5.0 || h2 > 5.0 {
@@ -1196,6 +1231,40 @@ mod tests {
         println!("Beschleunigung / Tempo sauber {clean:.0?}, mit Verlusten {rough:.0?}");
         assert!(clean[1] < clean[0], "{clean:?}");
         assert!(rough[0] < rough[1], "{rough:?}");
+    }
+
+    /// Luftbremse, Rammen und Drehangriff treffen den, der auf der leuchtenden Seite fährt.
+    #[test]
+    fn attacks_hurt_only_on_the_glowing_side() {
+        // Energieverlust des Nachbarn nach einem Kontakt, er fährt auf Seite `at`
+        let hit = |inp: Input, at: f32| {
+            let grid = [0, 1].map(|craft| Entry { craft, human: (craft == 0).then_some(0), tune: 0.5, skill: 0.5 });
+            let mut r = Race::new(Arc::new(track::track(0)), Mode::Single, 3, 1, &grid, 3);
+            r.time = 1.0;
+            for s in &mut r.ships {
+                (s.s, s.x, s.vs) = (200.0, 0.0, 200.0);
+            }
+            r.ships[1].x = at * 3.0;
+            let mut glow = None;
+            for _ in 0..12 {
+                r.step(&[inp, Input::default()], false);
+                glow = glow.or(r.ships[0].attack());
+            }
+            (100.0 - r.ships[1].energy, glow)
+        };
+        let gas = Input { gas: 1.0, ..Default::default() };
+        let none = hit(gas, 1.0);
+        assert!(none.0 < 2.0 && none.1.is_none(), "{none:?}");
+        for side in [-1.0f32, 1.0] {
+            let blade = Input { lean: side, ..gas };
+            assert_eq!(hit(blade, side).1, Some((Attack::Blade, side)));
+            assert!(hit(blade, side).0 > 5.0, "{:?}", hit(blade, side));
+            assert!(hit(blade, -side).0 < 2.0, "{:?}", hit(blade, -side));
+            let ram = Input { ram: side, ..gas };
+            assert!(hit(ram, side).0 > hit(blade, side).0, "Rammen bleibt stärker");
+            // der Drehangriff trifft rundum
+            assert!(hit(Input { spin: true, ..gas }, side).0 > 8.0);
+        }
     }
 
     /// Driften und Fliegen müssen sich lohnen.

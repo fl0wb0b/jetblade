@@ -153,6 +153,8 @@ pub struct App {
     show: effects::show::Show,
     /// Fünf Lampen je Tafel, siehe `world::start_lamps`.
     lamps: Vec<world::LampBoard>,
+    /// Halbe Breite jedes Gleiters.
+    wide: Vec<f32>,
     motion: Vec<effects::Motion>,
     contacts: effects::Contacts,
     last_scene: Option<Arc<Scene>>,
@@ -265,6 +267,7 @@ impl App {
             parts: Vec::with_capacity(effects::PARTICLES),
             show: Default::default(),
             lamps: vec![],
+            wide: craft::outlines().iter().map(|c| c.iter().flat_map(|(_, p)| p).fold(0.0, |a: f32, v| a.max(v.x.abs()))).collect(),
             motion: Vec::with_capacity(30),
             contacts: Default::default(),
             last_scene: None,
@@ -1150,22 +1153,28 @@ impl App {
         for (i, s) in r.ships.iter().enumerate() {
             if s.state == State::Out {
                 // Platz halten, damit die Nummern stimmen
-                sc.ships.push(ShipDraw { craft: s.craft, model: Mat4::IDENTITY, hurt: 0.0, visible: false });
+                sc.ships.push(ShipDraw { craft: s.craft, model: Mat4::IDENTITY, hurt: 0.0, visible: false, edge: Default::default() });
                 continue;
             }
             let p = &self.frame_poses[i];
             let hurt = s.last_hit.map_or(0.0, |(_, t)| (1.0 - (r.time - t) * 4.0).clamp(0.0, 1.0));
-            sc.ships.push(ShipDraw { craft: s.craft, model: model(p.right, p.up, p.fwd, p.pos), hurt, visible: true });
+            sc.ships.push(ShipDraw { craft: s.craft, model: model(p.right, p.up, p.fwd, p.pos), hurt, visible: true, edge: self.motion[i].edge() });
             engines[i] = self.motion[i].engine(s, &self.save);
             sc.glows.push((p.pos - p.fwd * 4.0 + p.up * 0.4, engines[i].light * if s.boost_t > 0. { 1.7 } else { 1.2 }, engines[i].color));
         }
         if self.save.effects.collisions { sc.glows.extend(self.show.lights()); }
+        // Der Rand wirft sein Licht auf Bahn und Nachbarn
+        for (i, p) in self.frame_poses.iter().enumerate().filter(|(i, _)| r.ships[*i].active()) {
+            for (c, side) in self.motion[i].edge().into_iter().zip([-1.0, 1.0]) {
+                if c != Vec3::ZERO { sc.glows.push((p.pos + p.right * (side * 3.0) + p.up * 0.2, 0.7, c)); }
+            }
+        }
         if let (Some((c, g)), true) = (&self.ghost, r.time > 0.0) {
             if let Some([s, x, h, yaw]) = ghost_sample(g, r.time) {
                 let (p, t, n, rr) = surface(&r.track, s, x, h + 0.55);
                 let (sy, cy) = yaw.sin_cos();
                 let fw = (t * cy + rr * sy).normalize();
-                sc.ships.push(ShipDraw { craft: *c, model: model(fw.cross(n).normalize(), n, fw, p), hurt: -1.0, visible: true });
+                sc.ships.push(ShipDraw { craft: *c, model: model(fw.cross(n).normalize(), n, fw, p), hurt: -1.0, visible: true, edge: Default::default() });
             }
         }
         if let Some(view) = self.intro_view(r, [0, 0, w, h]) {
@@ -1209,7 +1218,7 @@ impl App {
             for (k, ship) in r.ships.iter().enumerate() {
                 if skip == Some(k) || !ship.active() { continue; }
                 self.motion[k].draw(&view, &self.frame_poses[k], &self.nozzles[ship.craft],
-                    engines[k], (r.time + r.lag) * 22.0 + k as f32, sp);
+                    engines[k], (r.time + r.lag) * 22.0 + k as f32, self.wide[ship.craft], sp);
             }
             self.show.draw(&view, false, self.save.effects.collisions, sp);
             for particle in &self.parts {
@@ -1443,7 +1452,7 @@ impl App {
             }
         }
         let y = full.top() + 580.0 * z;
-        for (i, s) in ["Luftbremse mit Lenken zieht dich um enge Kurven. Halte den Drift und lass los: Das gibt einen kleinen Schub.",
+        for (i, s) in ["Luftbremse mit Lenken zieht dich um enge Kurven, Loslassen gibt Schub. Leuchtet dein Rand, schadet er Gegnern.",
             "Nase hoch fliegt weiter, Nase runter ist schneller. Kurz vor dem Aufsetzen Nase hoch: saubere Landung mit Schub.",
             "Ab Runde 2 kostet jeder Boost Energie. Grüne Streifen laden sie auf. Wo die Kante rot blinkt, fehlt die Bande.",
             "Klänge: MuldjordKit von Lars Muldjord (DrumGizmo), CC BY 4.0, bearbeitet. Gitarren und Bass: Karoryfer Samples, CC0."].iter().enumerate() {

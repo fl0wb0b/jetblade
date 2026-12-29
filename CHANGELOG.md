@@ -1,5 +1,6 @@
 # Jetblade · Unveröffentlicht
 
+- Angriffe leuchten: Bei der Luftbremse fährt links oder rechts eine rote Klinge aus, beim Drehangriff legt sich ein violetter Ring um den Gleiter. Auch bei Gegnern sieht man so, wo es gefährlich ist. Die gehaltene Luftbremse macht jetzt Schaden auf ihrer Seite, halb so viel wie Rammen.
 - Ton im Rennen: Tunnel und Röhren hallen, das Triebwerk hat einen hörbaren Brenner und zündet nach dem Rollen neu. An der Wand gibt es je nach Wucht einen leichten Schlag oder einen harten Einschlag auf der richtigen Seite, danach schrammt Metall, solange der Kontakt dauert.
 - Die KI fährt menschlicher. Sie sucht sich freie Spuren, hält in Kurven Abstand zur Bande, nutzt Windschatten und zündet den Boost auf freier Gerade. Dafür hat jeder Fahrer gute und schlechte Phasen und macht Fehler, auf Novize öfter, auf Meister selten. Das Tempo des Feldes bleibt je Stufe gleich.
 - Effekte sind neu gebaut: Flammen mit Struktur, Druckwelle beim Boost, Funkenregen und Rauch bei Bande und Rempler, Explosionen mit Feuerball und Lichtblitz, Rauchfahne bei wenig Energie. Schnee, Sand, Regen und Glut ziehen am Fahrer vorbei, im Gewitter schlagen Blitze ein. Die Einstellungen für Tempo, Spuren und Kollisionen und die Bewegungsreduktion gelten weiter.
