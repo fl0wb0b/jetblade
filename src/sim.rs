@@ -1132,34 +1132,37 @@ mod tests {
     /// Ein Mensch im Feld, gefahren vom Autopiloten, mit vollem Schaden.
     #[test]
     fn player_survives() {
+        // Ein einzelner Startwert schwankt schon durch Rundung zwischen den Plattformen stark,
+        // deshalb zählt der Schnitt aus mehreren
+        const SEEDS: u32 = 16;
         let out = each_track(|i| {
             let tr = Arc::new(track::track(i));
-            let mut line = format!("{:15}", tr.name);
             let mut dead = [0; 3];
+            let mut lost = [[0f32; 4]; 3];
             for level in 0..3 {
-                let mut grid: Vec<Entry> = (1..30).map(|c| Entry { craft: c, human: None, tune: 0.5, skill: 1.0 - c as f32 / 32.0 }).collect();
-                grid.push(Entry { craft: 0, human: Some(0), tune: 0.5, skill: 0.6 });
-                let mut r = Race::new(tr.clone(), Mode::Cup, 3, level, &grid, 21);
-                r.time = 0.0;
-                while r.time < 240.0 && r.ships[29].active() && r.ships[29].finish.is_none() {
-                    r.step(&[Input::default(); 2], true);
-                    r.events.clear();
-                }
-                let me = &r.ships[29];
-                dead[level] += me.finish.is_none() as i32;
-                line += &format!("  | {level}: Platz {:2} E {:3.0} {:5.1}s", me.place, me.energy, me.finish.unwrap_or(0.0));
-                line += &format!(" {:3.0?}", me.lost);
-                if me.finish.is_none() {
-                    line += &format!(" AUS {} bei {:.2} Runde {} {}", if me.fall_off != Vec3::ZERO { "Sturz" } else { "Energie" }, me.s / tr.len, me.lap, if tr.at(me.s).rail { "" } else { "ohne Bande" });
+                for k in 0..SEEDS {
+                    let mut grid: Vec<Entry> = (1..30).map(|c| Entry { craft: c, human: None, tune: 0.5, skill: 1.0 - c as f32 / 32.0 }).collect();
+                    grid.push(Entry { craft: 0, human: Some(0), tune: 0.5, skill: 0.6 });
+                    let mut r = Race::new(tr.clone(), Mode::Cup, 3, level, &grid, 21 + 37 * k);
+                    r.time = 0.0;
+                    while r.time < 240.0 && r.ships[29].active() && r.ships[29].finish.is_none() {
+                        r.step(&[Input::default(); 2], true);
+                        r.events.clear();
+                    }
+                    let me = &r.ships[29];
+                    dead[level] += me.finish.is_none() as u32;
+                    for (sum, x) in lost[level].iter_mut().zip(me.lost) {
+                        *sum += x / SEEDS as f32;
+                    }
                 }
             }
-            (dead, line)
+            (dead, format!("{:15} Ausfälle {dead:?} von {SEEDS}, Verlust Boost/Bande/Rempler/Angriffe {lost:3.0?}", tr.name))
         });
         out.iter().for_each(|o| println!("{}", o.1));
-        // Novize soll fast immer ankommen, Meister darf wehtun
-        let dead = [0, 1, 2].map(|l| out.iter().map(|o| o.0[l]).sum::<i32>());
-        println!("Ausfälle je Stufe {dead:?}");
-        assert!(dead[0] <= 1 && dead[1] <= 3 && dead[2] <= 5, "{dead:?}");
+        // Novize soll fast immer ankommen, Meister darf wehtun. Ausfälle je zwölf Strecken im Schnitt
+        let dead = [0, 1, 2].map(|l| out.iter().map(|o| o.0[l]).sum::<u32>() as f32 / SEEDS as f32);
+        println!("Ausfälle je Stufe {dead:.2?}");
+        assert!(dead[0] <= 1.0 && dead[1] <= 3.0 && dead[2] <= 5.0, "{dead:?}");
     }
 
     /// Kein Teil eines Gleiters darf sichtbar in der Fahrbahn stecken, auch nicht in voller Schräglage.
