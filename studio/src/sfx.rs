@@ -58,6 +58,39 @@ impl Fx<'_> {
             self.o[a + k][1] += v;
         }
     }
+    /// Angeschlagene Stahlplatte: viele unharmonische Eigenschwingungen, hohe klingen kürzer.
+    fn plate(&mut self, at: f32, len: f32, g: f32, size: f32, damp: f32) {
+        for (k, m) in MODES.into_iter().enumerate() {
+            let h = 1.0 + 0.02 * self.r.n();
+            let (side, w) = (0.5 + 0.35 * self.r.n(), 0.32 / (1.0 + 0.16 * k as f32) * (0.6 + 0.8 * self.r.u()));
+            let (f0, fall) = (m * size * h, damp * (1.0 + 0.32 * k as f32));
+            let a = (at * SR) as usize;
+            let mut p = self.r.u();
+            for i in 0..(len * SR) as usize {
+                if a + i >= self.o.len() {
+                    break;
+                }
+                let t = i as f32 / SR;
+                // verbogenes Blech verstimmt sich beim Ausklingen
+                p = (p + f0 * (1.0 + 0.012 * d(t, 18.0)) / SR).fract();
+                let y = (TAU * p).sin() * w * g * d(t, fall) * (t * 6000.0).min(1.0);
+                self.o[a + i][0] += y * (1.0 - side);
+                self.o[a + i][1] += y * side;
+            }
+        }
+    }
+    /// Kratzen: dichte Folge kleiner Brüche, `rate` je Sekunde, durch die Eigenschwingungen gefärbt.
+    fn grit(&mut self, at: f32, len: f32, g: f32, rate: f32, e: impl Fn(f32) -> f32) {
+        let n = (len * SR) as usize;
+        let x = scrape(&mut self.r, n, rate, 1.0);
+        let a = (at * SR) as usize;
+        for (i, y) in x.iter().enumerate() {
+            if a + i < self.o.len() {
+                let v = e(i as f32 / SR) * g;
+                self.o[a + i] = [self.o[a + i][0] + y[0] * v, self.o[a + i][1] + y[1] * v];
+            }
+        }
+    }
     /// angeschlagener Gitarrenton (roh)
     fn strum(&self, notes: &[f32], len: f32, total: f32) -> Vec<f32> {
         let mut d = vec![0.0f32; (total * SR) as usize];
@@ -90,6 +123,33 @@ impl Fx<'_> {
         }
         self.o
     }
+}
+
+/// Eigenfrequenzen einer gespannten Stahlplatte in Hz.
+const MODES: [f32; 11] = [212.0, 347.0, 511.0, 783.0, 1129.0, 1562.0, 2141.0, 2897.0, 3764.0, 5023.0, 6630.0];
+
+/// Metall schleift auf Metall: Haften und Rutschen regt die Platte unregelmäßig an.
+fn scrape(r: &mut Rng, n: usize, rate: f32, size: f32) -> St {
+    let mut out: St = vec![[0.0; 2]; n];
+    for c in 0..2 {
+        let mut res: Vec<Bq> = MODES.iter().map(|m| Bq::bp(m * size * (1.0 + 0.03 * r.n()), 14.0)).collect();
+        let (mut hp, mut lp) = (Bq::hp(900.0, 0.7), Bq::lp(7500.0, 0.7));
+        let (mut grip, mut goal, mut left, mut push) = (0.5f32, 0.5f32, 0usize, 0.0f32);
+        for y in out.iter_mut() {
+            if left == 0 {
+                goal = 0.15 + 0.85 * r.u() * r.u();
+                left = (SR / rate * (0.3 + 2.2 * r.u())) as usize + 1;
+                push += (0.4 + 0.6 * r.u()) * goal * if r.u() < 0.5 { -1.0 } else { 1.0 };
+            }
+            left -= 1;
+            grip += (goal - grip) * 0.02;
+            push *= 0.86;
+            let x = push + 0.30 * r.n() * grip;
+            let body: f32 = res.iter_mut().enumerate().map(|(k, b)| b.run(x) * (1.0 - 0.05 * k as f32)).sum();
+            y[c] = soft(4.2 * body + 0.22 * lp.run(hp.run(r.n())) * grip * grip);
+        }
+    }
+    out
 }
 
 fn d(t: f32, k: f32) -> f32 {
@@ -159,29 +219,54 @@ pub fn all(b: &Bank) -> Vec<(String, St)> {
         f.hall(0.7, 0.12);
         v.push((format!("hit{i}"), f.end(0.92)));
     }
-    // Leitplanke: Schleifen mit Funkenprasseln
+    // Leitplanke, leichter Kontakt: Blech tickt an, kratzt kurz und schwingt nach
     for i in 0..3usize {
-        let mut f = fx(0.8, 51 + i as u32);
-        f.hit('N', i, 0.0, 0.55 + 0.1 * i as f32, 0.45);
-        let mut r = Rng(977 + i as u32);
-        let mut fl = 0.0f32;
-        let flutter: Vec<f32> = (0..(0.8 * SR) as usize)
-            .map(|k| {
-                if k % 190 == 0 {
-                    fl = r.u();
-                }
-                fl
-            })
-            .collect();
-        let fr = &flutter;
-        f.noise(0.0, 0.6, 1.0, 3.5, 1, |t| 1150.0 + 1000.0 * fr[(t * SR) as usize], |t| arc(t, 0.004, 0.6) * (0.4 + 0.6 * fr[(t * SR) as usize]));
-        f.noise(0.0, 0.5, 0.35, 5.0, 1, |t| 3400.0 + 900.0 * fr[(t * SR) as usize], |t| arc(t, 0.004, 0.5));
-        f.noise(0.0, 0.4, 1.0, 0.8, 0, |_| 420.0, |t| d(t, 9.0));
-        f.hit('K', i, 0.0, 0.9, 0.7);
-        f.sat(1.8);
-        f.hall(0.6, 0.1);
+        let mut f = fx(1.0, 51 + i as u32);
+        f.hit('N', i, 0.0, 0.9 + 0.12 * i as f32, 0.35);
+        f.hit('K', i, 0.0, 1.05, 0.5);
+        f.plate(0.0, 0.9, 0.55, 1.0 + 0.09 * i as f32, 7.0);
+        f.grit(0.0, 0.42, 0.8, 420.0, |t| arc(t, 0.003, 0.42));
+        f.sat(1.5);
+        f.hall(0.5, 0.08);
         v.push((format!("rail{i}"), f.end(0.8)));
     }
+    // Harter Einschlag in die Wand: Masse, reißendes Blech, dann Splitter
+    for i in 0..3usize {
+        let mut f = fx(2.2, 151 + i as u32);
+        let low = 1.0 - 0.08 * i as f32;
+        f.hit('K', i, 0.0, 0.50 * low, 1.5);
+        f.hit('4', i + 1, 0.0, 0.44 * low, 1.2);
+        f.hit('S', i, 0.004, 0.46 * low, 0.8);
+        f.hit('N', i + 2, 0.012, 0.38, 0.5);
+        f.tone(0.0, 0.5, 1.1, (0.5, 0.1), |t| 34.0 + 62.0 * d(t, 16.0), |t| d(t, 7.5));
+        f.plate(0.0, 1.8, 1.0, 0.52 * low, 3.4);
+        f.plate(0.05, 1.2, 0.5, 0.83, 5.5);
+        f.grit(0.01, 0.55, 1.6, 900.0, |t| d(t, 6.0));
+        f.noise(0.0, 0.3, 1.5, 0.7, 0, |t| 500.0 + 5200.0 * d(t, 26.0), |t| d(t, 15.0));
+        for k in 0..14 {
+            let (at, up, g) = (0.12 + f.r.u().powf(1.5) * 1.3, 1.7 + 2.6 * f.r.u(), 0.05 + 0.13 * f.r.u());
+            f.plate(at, 0.35, g, up, 16.0);
+            if k % 6 == 0 {
+                f.hit('N', k, at, 1.1 + 0.02 * k as f32, 0.08);
+            }
+        }
+        f.sat(2.1);
+        f.hall(0.9, 0.12);
+        v.push((format!("crash{i}"), f.end(0.95)));
+    }
+    // Triebwerk zündet: dumpfes Wumm, die Flamme läuft an
+    let mut f = fx(1.1, 161);
+    f.hit('K', 2, 0.0, 0.48, 0.9);
+    f.tone(0.0, 0.5, 0.9, (0.5, 0.05), |t| 42.0 + 50.0 * d(t, 14.0), |t| d(t, 8.0));
+    f.noise(0.0, 1.0, 1.4, 0.8, 0, |t| 260.0 + 2600.0 * (t / 0.09).min(1.0) * d(t, 4.0), |t| arc(t, 0.03, 1.0));
+    f.sat(1.6);
+    v.push(("ignite".into(), f.end(0.8)));
+    // Tunnelmund: Druckstoß auf die Ohren und Luft, die vorbeischlägt
+    let mut f = fx(1.5, 171);
+    f.tone(0.0, 0.7, 1.0, (0.5, 0.0), |t| 30.0 + 34.0 * d(t, 9.0), |t| arc(t, 0.02, 0.7));
+    f.noise(0.0, 1.0, 1.3, 1.1, 1, |t| 240.0 + 900.0 * (-((t - 0.10) * 9.0).powi(2)).exp(), |t| (-((t - 0.13) * 6.5).powi(2)).exp());
+    f.hall(1.6, 0.4);
+    v.push(("portal".into(), f.end(0.7)));
     // Aufsetzen nach dem Sprung
     let mut f = fx(0.9, 61);
     f.hit('K', 3, 0.0, 0.55, 1.2);
@@ -308,6 +393,9 @@ pub fn all(b: &Bank) -> Vec<(String, St)> {
             "boom" => -9.0,
             "boost" => -11.0,
             "hit" => -12.0,
+            "crash" => -12.0,
+            "ignite" => -18.0,
+            "portal" => -16.0,
             "win" | "go" => -14.0,
             "final" | "pad" | "ram" | "fall" => -15.0,
             "beep" | "land" => -16.0,
@@ -346,8 +434,42 @@ fn norm(mut x: St, target: f32) -> St {
     x
 }
 
+/// Brenner: tiefes Grollen, fauchender Strahl und das Reißen überlauter Verbrennung.
+fn burner() -> St {
+    let x = (0.5 * SR) as usize;
+    let n = (4.0 * SR) as usize + x;
+    let mut r = Rng(8831);
+    let mut o: St = vec![[0.0; 2]; n];
+    // Grollen und Knistern kommen aus der Mitte, das Fauchen ist breit
+    let (mut low, mut sub, mut slow, mut gust) = (Bq::lp(170.0, 0.9), Bq::hp(34.0, 0.7), 0.0f32, 0.5f32);
+    let (mut tear, mut snap, mut wait) = (Bq::hp(650.0, 0.7), 0.0f32, 0usize);
+    let mut body = [[Bq::bp(310.0, 0.8), Bq::bp(820.0, 0.7), Bq::bp(2100.0, 0.8)], [Bq::bp(335.0, 0.8), Bq::bp(870.0, 0.7), Bq::bp(2240.0, 0.8)]];
+    for y in o.iter_mut() {
+        slow += (r.n() - slow) * 0.0006;
+        gust += ((0.5 + 22.0 * slow).clamp(0.0, 1.0) - gust) * 0.002;
+        if wait == 0 {
+            // wenige große, viele kleine Risse: steiler Anstieg, weicher Abfall
+            snap += 0.25 + 1.9 * r.u().powi(5);
+            wait = (SR / 170.0 * (0.1 + 2.4 * r.u() * r.u())) as usize + 1;
+        }
+        wait -= 1;
+        snap *= 0.955;
+        let core = 3.4 * sub.run(low.run(r.n())) * (0.75 + 0.5 * gust) + 0.75 * tear.run(snap) * (0.4 + 0.9 * gust);
+        for c in 0..2 {
+            let s = r.n();
+            let b = &mut body[c];
+            y[c] = soft(1.3 * (core + (1.5 * b[0].run(s) + 0.9 * b[1].run(s) + 0.42 * b[2].run(s)) * (0.7 + 0.6 * gust)));
+        }
+    }
+    seam(o, x)
+}
+
 fn loops() -> Vec<(String, St)> {
     let mut v = vec![];
+    v.push(("burner".into(), norm(burner(), -15.0)));
+    let x = (0.5 * SR) as usize;
+    let mut r = Rng(7717);
+    v.push(("scrape".into(), norm(seam(scrape(&mut r, (4.0 * SR) as usize + x, 210.0, 0.8), x), -15.0)));
     // Kern: pulsierendes Grollen. Alle Frequenzen passen ganzzahlig in vier Sekunden.
     let n = (4.0 * SR) as usize;
     let mut r = Rng(5551);

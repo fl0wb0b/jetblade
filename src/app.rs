@@ -23,6 +23,7 @@ mod hud;
 mod options;
 mod pads;
 mod pause;
+mod sound;
 mod spectator;
 mod staging;
 
@@ -175,6 +176,7 @@ pub struct App {
     flash: f32,
     /// Abstand zu jedem Gegner im letzten Bild
     gaps: [f32; 30],
+    ear: sound::Ear,
     fade: f32,
     rng: Rng,
     shot: Option<PathBuf>,
@@ -285,6 +287,7 @@ impl App {
             map: vec![],
             flash: 0.0,
             gaps: [0.0; 30],
+            ear: Default::default(),
             fade: 0.0,
             rng: Rng(seed | 1),
             shot,
@@ -416,6 +419,7 @@ impl App {
         self.notes = [None, None];
         self.reset_input();
         self.gaps = [0.0; 30];
+        self.ear = Default::default();
         self.paused = false;
         self.acc = 0.0;
         self.end_t = 0.0;
@@ -874,7 +878,14 @@ impl App {
                 if n > 0. { self.show.rail(p, v * 1.08, f, first); }
                 effects::Burst::Rail.emit(&mut self.parts, &mut self.rng, p, v, emit);
                 if let Some(h) = w {
-                    self.audio.play(Sfx::Rail, (f / 25.0).clamp(0.3, 1.0), 0.0);
+                    // Das Schrammen danach läuft als Schleife, hier nur der Schlag auf der richtigen Seite
+                    let (origin, _, _, right) = surface(&r.track, r.ships[i].s, r.ships[i].x, r.ships[i].h);
+                    let pan = (p - origin).dot(right).signum() * 0.55;
+                    if f > 13.0 && (first || f > 20.0) {
+                        self.audio.play(Sfx::Crash, (f / 34.0).clamp(0.4, 1.0), pan);
+                    } else if first {
+                        self.audio.play(Sfx::Rail, (f / 13.0).clamp(0.4, 1.0), pan);
+                    }
                     if let Some(c) = self.cams.get_mut(h) {
                         c.shake = (f / 30.0).min(1.0);
                     }
@@ -889,7 +900,11 @@ impl App {
                 if n > 0. { self.show.bump(p, v * 1.08, f, first); }
                 effects::Burst::Bump.emit(&mut self.parts, &mut self.rng, p, v, emit);
                 for h in [a, b].into_iter().flatten() {
-                    self.audio.play(Sfx::Hit, (f / 30.0).clamp(0.35, 1.0), 0.0);
+                    // von der Seite, auf der der andere fährt
+                    let me = if r.ships[i].human == Some(h) { i } else { j };
+                    let other = if me == i { j } else { i };
+                    let pan = ((r.ships[other].x - r.ships[me].x) / 4.0).clamp(-1.0, 1.0) * 0.5;
+                    self.audio.play(Sfx::Hit, (f / 30.0).clamp(0.35, 1.0), pan);
                     if let Some(c) = self.cams.get_mut(h) {
                         c.shake = (f / 35.0).clamp(0.2, 1.0);
                     }
@@ -1658,7 +1673,15 @@ impl eframe::App for App {
                 charge: s.charge,
                 slide: ((s.slip.abs() - 8.0) / 40.0).clamp(0.0, 1.0),
                 air: s.h > 0.4,
+                scrape: sound::scraping(&r.track, s).0,
+                side: sound::scraping(&r.track, s).1,
+                place: sound::place(&r.track, s),
             };
+            if eng.on {
+                let cues = self.ear.listen(&r.track, s, dt);
+                if cues.portal { self.audio.play(Sfx::Portal, (s.vs / 260.0).clamp(0.3, 1.0), 0.0); }
+                if cues.ignite { self.audio.play(Sfx::Ignite, 0.9, 0.0); }
+            }
             // Gegner, die nah vorbeiziehen, rauschen hörbar vorbei
             let me = self.me(0);
             for (j, o) in r.ships.iter().enumerate().filter(|(j, o)| !still && *j != me && o.active()) {

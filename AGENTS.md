@@ -20,7 +20,7 @@ Futuristisches Rennspiel in Rust (Edition 2024) mit eigenem OpenGL-3.3-Renderer 
 | `src/render.rs`, `src/shaders/` | OpenGL-Renderer und GLSL |
 | `src/app.rs`, `src/app/` | Spielablauf, Menüs, Hangar, HUD, Effekte, Präsentation |
 | `src/save.rs`, `src/save/` | Spielstand, Einstellungen, Rekorde |
-| `src/audio.rs` | Tonmischung. Die Aufnahmen entstehen im getrennten Werkzeug `studio/` |
+| `src/audio.rs`, `src/audio/room.rs` | Tonmischung und Raumklang. Die Geräusche entstehen im getrennten Werkzeug `studio/`. Eine Hörprobe schreibt der Test `hoerprobe` |
 | `pilots.rs`, `build.rs` | Pilotenbilder und Versionszusatz beim Bauen |
 | `paket/`, `.github/workflows/bauen.yml` | Pakete für Windows, Mac und Linux |
 
@@ -93,12 +93,13 @@ Liegen in `.claude/skills/<Name>/SKILL.md`. Claude Code lädt sie selbst, alle a
 |---|---|---|
 | `jetblade-racing` | Fahrgefühl, Balance, KI, Strecken | `src/sim.rs`, `src/craft.rs`, `src/track.rs` |
 | `game-feel` | Rückmeldung bei Boost, Treffer, Landung | `src/app/effects.rs`, Kamerawackeln in `src/app.rs` |
+| `audio-design` | Mischung, Lautheit, Geräusche | `src/audio.rs`, `src/audio/room.rs`, `src/app/sound.rs`, `studio/` |
 | `camera-systems` | Verfolger, Cockpit, geteiltes Bild, Zuschauer | `cameras` in `src/app.rs`, `src/app/spectator.rs` |
 | `input-systems` | Gamepad, Deadzones, Tastenbelegung | `src/app.rs`, `src/app/pads.rs` |
 | `shader-programming` | Effekte in GLSL | `src/shaders/`, `src/render.rs` |
 | `performance-optimization` | Ruckler, Bildrate, Ladezeit | `src/render.rs`, `src/world.rs` |
 
-Die letzten fünf sind für beliebige Engines geschrieben. Ablauf, Regeln und Zahlen gelten, die Codebeispiele für Godot oder Unity nach Rust übertragen und keine Engine einführen. Herkunft und Lizenzen stehen in `.claude/skills/HERKUNFT.md`.
+Alle außer `jetblade-racing` sind für beliebige Engines geschrieben. Ablauf, Regeln und Zahlen gelten, die Codebeispiele für Godot oder Unity nach Rust übertragen und keine Engine einführen. Herkunft und Lizenzen stehen in `.claude/skills/HERKUNFT.md`.
 
 ## Plugins
 
