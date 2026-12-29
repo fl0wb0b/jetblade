@@ -9,7 +9,7 @@ version=${version%%[-+]*}
 ziel=${CARGO_TARGET_DIR:-target}
 aus=${1:-$ziel/paket}
 export MACOSX_DEPLOYMENT_TARGET=11.0
-cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
 ordner="$aus/Jetblade-mac"
 app="$ordner/Jetblade.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
