@@ -1,6 +1,6 @@
-# Jetblade 0.3.0 · Neue Welten, Effekte und KI
+# Jetblade 0.3.0 · Neue Welten, Sound und Abräumer
 
-**28. Dezember 2026** · Vergleich mit [v0.2.0](https://github.com/fl0wb0b/jetblade/compare/v0.2.0...v0.3.0)
+**29. Dezember 2026** · Vergleich mit [v0.2.0](https://github.com/fl0wb0b/jetblade/compare/v0.2.0...v0.3.0)
 
 - Der Abräumer ist jetzt endlos: Du startest mit 60 Sekunden, jeder Rausgekickte packt Zeit auf die Uhr. Anfangs 15 Sekunden, in einer Serie das Doppelte, mit der Zeit immer weniger. Für jeden Gegner kommt ein neuer nach, auch wer von der Bahn gestoßen wird zählt. Wirst du selbst zerstört, geht es nach gut zwei Sekunden weiter. Der Modus mit festen 150 Sekunden entfällt, sein Bestwert bleibt im Spielstand.
 - Angriffe leuchten: Bei der Luftbremse fährt links oder rechts eine rote Klinge aus, beim Drehangriff legt sich ein violetter Ring um den Gleiter. Auch bei Gegnern sieht man so, wo es gefährlich ist. Die gehaltene Luftbremse macht jetzt Schaden auf ihrer Seite, halb so viel wie Rammen.
