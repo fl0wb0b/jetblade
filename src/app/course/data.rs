@@ -157,6 +157,6 @@ impl Route {
         }
     }
     pub fn distance(&self, mode: Mode) -> String {
-        laps(mode).map_or_else(|| format!("max. {LIMIT} s"), |n| km(self.tr.len * n as f32))
+        laps(mode).map_or_else(|| "endlos".into(), |n| km(self.tr.len * n as f32))
     }
 }

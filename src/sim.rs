@@ -6,6 +6,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 mod ai;
+pub mod hunt;
 use ai::Mistake;
 
 pub const DT: f32 = 1.0 / 120.0;
@@ -19,6 +20,8 @@ pub fn simulation_delta(dt: f32) -> f32 {
 const MAGNET: f32 = 62.0;
 /// Boost kostet Energie und geht nur, wenn genug da ist.
 pub const BOOST_COST: f32 = 14.0;
+/// Schaden der gehaltenen Luftbremse. Rammen macht 18, der Drehangriff 14.
+const BLADE_BLOW: f32 = 9.0;
 
 /// Drehrate bei vollem Einschlag: langsam wendig, schnell träge. Enge Kurven brauchen Luftbremse oder weniger Gas.
 fn turn_rate(v: f32) -> f32 {
@@ -69,6 +72,10 @@ pub enum Event {
     Fall(usize),
     Lap(usize, f32, bool),
     Ko(usize, usize),
+    /// Abräumer: Zeitgutschrift in Sekunden und Länge der Serie
+    Bonus(usize, f32, u32),
+    /// Abräumer: wieder auf der Bahn
+    Revive(usize),
     Ram(usize),
     Finish(usize),
     /// Aufgesetzt; wahr = sauber abgefangen
@@ -111,6 +118,8 @@ pub struct Ship {
     pub last_hit: Option<(usize, f32)>,
     pub rail_cd: f32,
     pub gas: f32,
+    /// gehaltene Luftbremse: -1 links, 1 rechts
+    pub lean: f32,
     /// Balance Beschleunigung (0) … Höchsttempo (1)
     pub tune: f32,
     pub roll: f32,
@@ -136,6 +145,16 @@ pub struct Ship {
     rng: Rng,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Attack {
+    /// Drehangriff
+    Spin,
+    /// Luftbremse doppelt getippt
+    Ram,
+    /// Luftbremse gehalten: die ausgefahrene Kante schneidet
+    Blade,
+}
+
 impl Ship {
     pub fn speed(&self) -> f32 {
         (self.vs * self.vs + self.vx * self.vx).sqrt()
@@ -148,6 +167,20 @@ impl Ship {
     }
     pub fn active(&self) -> bool {
         self.state == State::Racing
+    }
+    /// Womit der Gleiter gerade Schaden macht, und auf welcher Seite: -1 links, 1 rechts, 0 rundum.
+    pub fn attack(&self) -> Option<(Attack, f32)> {
+        if !self.active() {
+            None
+        } else if self.spin_t > 0.0 {
+            Some((Attack::Spin, 0.0))
+        } else if self.ram_t > 0.0 {
+            Some((Attack::Ram, self.ram_dir.signum()))
+        } else if self.lean != 0.0 && self.vs > 60.0 {
+            Some((Attack::Blade, self.lean.signum()))
+        } else {
+            None
+        }
     }
 }
 
@@ -162,6 +195,8 @@ pub struct Race {
     pub events: Vec<Event>,
     pub order: Vec<usize>,
     count: i32,
+    /// Nur im Abräumer von Bedeutung.
+    pub hunt: hunt::Hunt,
     /// Restzeit seit dem letzten Rechenschritt, für ruckelfreie Bilder.
     pub lag: f32,
 }
@@ -216,7 +251,7 @@ impl Race {
                 let x = if grid.len() == 1 { 0.0 } else { [-0.42f32, 0.42][i % 2] * track.at(s).half };
                 Ship {
                     craft: e.craft, human: e.human, s, lap: 0, x, h: 0.0, vh: 0.0, yaw: 0.0, vs: 0.0, vx: 0.0,
-                    steer: 0.0, energy: 100.0, boost_t: 0.0, pad_t: 0.0, ram_t: 0.0, ram_dir: 0.0, spin_t: 0.0, cool: 0.0,
+                    steer: 0.0, energy: 100.0, boost_t: 0.0, pad_t: 0.0, ram_t: 0.0, ram_dir: 0.0, spin_t: 0.0, lean: 0.0, cool: 0.0,
                     charge: false, draft: false, state: State::Racing, gone_t: 0.0, fall_off: Vec3::ZERO, fall_v: Vec3::ZERO,
                     lap_start: -1.0, laps: vec![], finish: None, place: i + 1, kos: 0, last_hit: None, rail_cd: 0.0, gas: 0.0,
                     tune: e.tune, roll: 0.0, pitch: 0.0, loft: false, drift: 0.0, kick_t: 0.0, strike: 0.0, sus: 0.0, sus_v: 0.0, slip: 0.0, lost: [0.0; 4], skill: e.skill, lane: rng.range(-0.75, 0.75), seek: rng.next(),
@@ -225,7 +260,11 @@ impl Race {
             })
             .collect::<Vec<_>>();
         let order = (0..ships.len()).collect();
-        Race { track, mode, laps, level, ships, time: -4.0, events: vec![], order, count: 4, lag: 0.0 }
+        let mut race = Race { track, mode, laps, level, ships, time: -4.0, events: vec![], order, count: 4, hunt: Default::default(), lag: 0.0 };
+        if mode == Mode::Knockout {
+            race.hunt_start();
+        }
+        race
     }
 
     /// Fliegender Start, für Titelbild und Tests.
@@ -331,6 +370,7 @@ impl Race {
     }
 
     pub fn step(&mut self, human: &[Input; 2], auto: bool) {
+        let from = self.events.len();
         self.time += DT;
         if self.count > 0 || self.time < 0.02 {
             let c = (-self.time).ceil() as i32;
@@ -356,6 +396,9 @@ impl Race {
             self.drive(i, inp, go, lead);
         }
         self.collide();
+        if go && self.mode == Mode::Knockout {
+            self.hunt_step(from);
+        }
         self.update_order();
     }
 
@@ -480,6 +523,9 @@ impl Race {
             }
         }
         let laps = self.laps;
+        // Hat ein Mensch diesen Gegner gerade weggestoßen?
+        let shoved = self.mode == Mode::Knockout && self.ships[i].human.is_none()
+            && self.ships[i].last_hit.is_some_and(|(by, t)| time - t < 1.2 && self.ships[by].human.is_some());
         let mode = self.mode;
         let ev = &mut self.events;
         let sh = &mut self.ships[i];
@@ -497,6 +543,13 @@ impl Race {
                     sh.state = State::Out;
                     sh.energy = 0.0;
                     ev.push(Event::Explode(i, surface(&tr, sh.s, sh.x, sh.h).0 + sh.fall_off));
+                    // Im Abräumer zählt auch, wen man von der Bahn stößt. Der Sturz selbst dauert 1,5 s
+                    if self.mode == Mode::Knockout && let Some((by, t)) = sh.last_hit && time - t < 4.0 && by != i {
+                        ev.push(Event::Ko(by, i));
+                        let k = &mut self.ships[by];
+                        k.kos += 1;
+                        k.energy = (k.energy + 25.0).min(100.0);
+                    }
                 }
                 return;
             }
@@ -548,6 +601,7 @@ impl Race {
         sh.steer += (inp.steer - sh.steer) * resp * DT;
         let mut rate = sh.steer * turn_rate(sh.vs) * (0.94 + 0.12 * c.grip);
         let leaning = inp.lean != 0.0;
+        sh.lean = inp.lean;
         if leaning {
             // Luftbremse: zieht die Nase kräftig herum
             rate += inp.lean * if inp.lean * sh.steer > 0.05 { 0.95 } else { 0.45 };
@@ -756,7 +810,8 @@ impl Race {
                         sh.energy -= dmg;
                         sh.lost[1] += dmg;
                     } else {
-                        sh.energy -= dmg * 0.2;
+                        // Im Abräumer lohnt es sich, Gegner in die Wand zu drücken
+                        sh.energy -= if shoved { hit * 1.2 } else { dmg * 0.2 };
                     }
                     ev.push(Event::Rail(i, hit, surface(&tr, sh.s, sh.x + side * 1.8, 0.6).0));
                 }
@@ -879,6 +934,10 @@ impl Race {
                         blow += 14.0;
                         to.vx += dir * 17.0;
                     }
+                    if fresh && blow == 0.0 && matches!(from.attack(), Some((Attack::Blade, s)) if s * dir > 0.0) {
+                        blow += BLADE_BLOW;
+                        to.vx += dir * 11.0;
+                    }
                     if to.ram_t > 0.0 || to.spin_t > 0.0 {
                         dmg *= 0.35;
                         blow *= 0.35;
@@ -907,11 +966,13 @@ impl Race {
                     (dmg, blow)
                 };
                 let ((h1, b1), (h2, b2)) = (hurt(a, b, i, side), hurt(b, a, j, -side));
+                // Die Kante der Luftbremse trifft seltener als ein gezielter Angriff
+                let pause = |s: &Ship| if s.ram_t > 0.0 || s.spin_t > 0.0 { 0.35 } else { 0.7 };
                 if b1 > 0.0 {
-                    a.strike = 0.35;
+                    a.strike = pause(a);
                 }
                 if b2 > 0.0 {
-                    b.strike = 0.35;
+                    b.strike = pause(b);
                 }
                 force = force.max((h1 + h2) * 2.0);
                 if h1 > 5.0 || h2 > 5.0 {
@@ -1071,34 +1132,37 @@ mod tests {
     /// Ein Mensch im Feld, gefahren vom Autopiloten, mit vollem Schaden.
     #[test]
     fn player_survives() {
+        // Ein einzelner Startwert schwankt schon durch Rundung zwischen den Plattformen stark,
+        // deshalb zählt der Schnitt aus mehreren
+        const SEEDS: u32 = 16;
         let out = each_track(|i| {
             let tr = Arc::new(track::track(i));
-            let mut line = format!("{:15}", tr.name);
             let mut dead = [0; 3];
+            let mut lost = [[0f32; 4]; 3];
             for level in 0..3 {
-                let mut grid: Vec<Entry> = (1..30).map(|c| Entry { craft: c, human: None, tune: 0.5, skill: 1.0 - c as f32 / 32.0 }).collect();
-                grid.push(Entry { craft: 0, human: Some(0), tune: 0.5, skill: 0.6 });
-                let mut r = Race::new(tr.clone(), Mode::Cup, 3, level, &grid, 21);
-                r.time = 0.0;
-                while r.time < 240.0 && r.ships[29].active() && r.ships[29].finish.is_none() {
-                    r.step(&[Input::default(); 2], true);
-                    r.events.clear();
-                }
-                let me = &r.ships[29];
-                dead[level] += me.finish.is_none() as i32;
-                line += &format!("  | {level}: Platz {:2} E {:3.0} {:5.1}s", me.place, me.energy, me.finish.unwrap_or(0.0));
-                line += &format!(" {:3.0?}", me.lost);
-                if me.finish.is_none() {
-                    line += &format!(" AUS {} bei {:.2} Runde {} {}", if me.fall_off != Vec3::ZERO { "Sturz" } else { "Energie" }, me.s / tr.len, me.lap, if tr.at(me.s).rail { "" } else { "ohne Bande" });
+                for k in 0..SEEDS {
+                    let mut grid: Vec<Entry> = (1..30).map(|c| Entry { craft: c, human: None, tune: 0.5, skill: 1.0 - c as f32 / 32.0 }).collect();
+                    grid.push(Entry { craft: 0, human: Some(0), tune: 0.5, skill: 0.6 });
+                    let mut r = Race::new(tr.clone(), Mode::Cup, 3, level, &grid, 21 + 37 * k);
+                    r.time = 0.0;
+                    while r.time < 240.0 && r.ships[29].active() && r.ships[29].finish.is_none() {
+                        r.step(&[Input::default(); 2], true);
+                        r.events.clear();
+                    }
+                    let me = &r.ships[29];
+                    dead[level] += me.finish.is_none() as u32;
+                    for (sum, x) in lost[level].iter_mut().zip(me.lost) {
+                        *sum += x / SEEDS as f32;
+                    }
                 }
             }
-            (dead, line)
+            (dead, format!("{:15} Ausfälle {dead:?} von {SEEDS}, Verlust Boost/Bande/Rempler/Angriffe {lost:3.0?}", tr.name))
         });
         out.iter().for_each(|o| println!("{}", o.1));
-        // Novize soll fast immer ankommen, Meister darf wehtun
-        let dead = [0, 1, 2].map(|l| out.iter().map(|o| o.0[l]).sum::<i32>());
-        println!("Ausfälle je Stufe {dead:?}");
-        assert!(dead[0] <= 1 && dead[1] <= 3 && dead[2] <= 5, "{dead:?}");
+        // Novize soll fast immer ankommen, Meister darf wehtun. Ausfälle je zwölf Strecken im Schnitt
+        let dead = [0, 1, 2].map(|l| out.iter().map(|o| o.0[l]).sum::<u32>() as f32 / SEEDS as f32);
+        println!("Ausfälle je Stufe {dead:.2?}");
+        assert!(dead[0] <= 1.0 && dead[1] <= 3.0 && dead[2] <= 5.0, "{dead:?}");
     }
 
     /// Kein Teil eines Gleiters darf sichtbar in der Fahrbahn stecken, auch nicht in voller Schräglage.
@@ -1196,6 +1260,40 @@ mod tests {
         println!("Beschleunigung / Tempo sauber {clean:.0?}, mit Verlusten {rough:.0?}");
         assert!(clean[1] < clean[0], "{clean:?}");
         assert!(rough[0] < rough[1], "{rough:?}");
+    }
+
+    /// Luftbremse, Rammen und Drehangriff treffen den, der auf der leuchtenden Seite fährt.
+    #[test]
+    fn attacks_hurt_only_on_the_glowing_side() {
+        // Energieverlust des Nachbarn nach einem Kontakt, er fährt auf Seite `at`
+        let hit = |inp: Input, at: f32| {
+            let grid = [0, 1].map(|craft| Entry { craft, human: (craft == 0).then_some(0), tune: 0.5, skill: 0.5 });
+            let mut r = Race::new(Arc::new(track::track(0)), Mode::Single, 3, 1, &grid, 3);
+            r.time = 1.0;
+            for s in &mut r.ships {
+                (s.s, s.x, s.vs) = (200.0, 0.0, 200.0);
+            }
+            r.ships[1].x = at * 3.0;
+            let mut glow = None;
+            for _ in 0..12 {
+                r.step(&[inp, Input::default()], false);
+                glow = glow.or(r.ships[0].attack());
+            }
+            (100.0 - r.ships[1].energy, glow)
+        };
+        let gas = Input { gas: 1.0, ..Default::default() };
+        let none = hit(gas, 1.0);
+        assert!(none.0 < 2.0 && none.1.is_none(), "{none:?}");
+        for side in [-1.0f32, 1.0] {
+            let blade = Input { lean: side, ..gas };
+            assert_eq!(hit(blade, side).1, Some((Attack::Blade, side)));
+            assert!(hit(blade, side).0 > 5.0, "{:?}", hit(blade, side));
+            assert!(hit(blade, -side).0 < 2.0, "{:?}", hit(blade, -side));
+            let ram = Input { ram: side, ..gas };
+            assert!(hit(ram, side).0 > hit(blade, side).0, "Rammen bleibt stärker");
+            // der Drehangriff trifft rundum
+            assert!(hit(Input { spin: true, ..gas }, side).0 > 8.0);
+        }
     }
 
     /// Driften und Fliegen müssen sich lohnen.

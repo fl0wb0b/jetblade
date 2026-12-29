@@ -75,6 +75,7 @@ impl Hangar {
                 focus - r * bounds.center.x - Vec3::Y * bounds.center.y - f * bounds.center.z;
             let m = model(r, Vec3::Y, f, origin);
             sc.ships.push(ShipDraw {
+                edge: Default::default(),
                 craft: id,
                 model: m,
                 hurt: 0.,

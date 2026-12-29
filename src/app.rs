@@ -23,12 +23,15 @@ mod hud;
 mod options;
 mod pads;
 mod pause;
+mod sound;
 mod spectator;
 mod staging;
 
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
 const LAPS: i32 = 3;
-const LIMIT: i32 = 150;
+/// Bestwert des endlosen Abräumers. Der alte Wert unter "Abräumer" zählte in festen 150 Sekunden
+/// und bleibt unberührt im Spielstand.
+const HUNT_KEY: &str = "Abräumer endlos";
 const LEVELS: [&str; 3] = ["Novize", "Profi", "Meister"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -152,6 +155,8 @@ pub struct App {
     show: effects::show::Show,
     /// Fünf Lampen je Tafel, siehe `world::start_lamps`.
     lamps: Vec<world::LampBoard>,
+    /// Halbe Breite jedes Gleiters.
+    wide: Vec<f32>,
     motion: Vec<effects::Motion>,
     contacts: effects::Contacts,
     last_scene: Option<Arc<Scene>>,
@@ -175,6 +180,7 @@ pub struct App {
     flash: f32,
     /// Abstand zu jedem Gegner im letzten Bild
     gaps: [f32; 30],
+    ear: sound::Ear,
     fade: f32,
     rng: Rng,
     shot: Option<PathBuf>,
@@ -263,6 +269,7 @@ impl App {
             parts: Vec::with_capacity(effects::PARTICLES),
             show: Default::default(),
             lamps: vec![],
+            wide: craft::outlines().iter().map(|c| c.iter().flat_map(|(_, p)| p).fold(0.0, |a: f32, v| a.max(v.x.abs()))).collect(),
             motion: Vec::with_capacity(30),
             contacts: Default::default(),
             last_scene: None,
@@ -285,6 +292,7 @@ impl App {
             map: vec![],
             flash: 0.0,
             gaps: [0.0; 30],
+            ear: Default::default(),
             fade: 0.0,
             rng: Rng(seed | 1),
             shot,
@@ -416,6 +424,7 @@ impl App {
         self.notes = [None, None];
         self.reset_input();
         self.gaps = [0.0; 30];
+        self.ear = Default::default();
         self.paused = false;
         self.acc = 0.0;
         self.end_t = 0.0;
@@ -425,11 +434,6 @@ impl App {
         let humans = if self.mode == Mode::Duel { 2 } else { 1 };
         let grid = grid::build(&mut self.rng, self.mode, false, &self.save, humans, self.cup.as_mut());
         let mut r = Race::new(tr, self.mode, LAPS, self.save.level, &grid, (self.rng.next() * 1e6) as u32);
-        if self.mode == Mode::Knockout {
-            for s in r.ships.iter_mut().filter(|s| s.human.is_none()) {
-                s.energy = 48.0;
-            }
-        }
         self.stage = staging::Stage::start(&r, self.save.presentation, self.jump.is_none());
         self.stage.capture_confirm(&self.pads);
         self.assign_pads();
@@ -794,7 +798,7 @@ impl App {
             }
         }
         if self.mode == Mode::Knockout && !self.auto {
-            let e = self.save.cups.entry("Abräumer".into()).or_insert(0);
+            let e = self.save.cups.entry(HUNT_KEY.into()).or_insert(0);
             if kos as usize > *e {
                 *e = kos as usize;
                 self.new_best = true;
@@ -874,7 +878,14 @@ impl App {
                 if n > 0. { self.show.rail(p, v * 1.08, f, first); }
                 effects::Burst::Rail.emit(&mut self.parts, &mut self.rng, p, v, emit);
                 if let Some(h) = w {
-                    self.audio.play(Sfx::Rail, (f / 25.0).clamp(0.3, 1.0), 0.0);
+                    // Das Schrammen danach läuft als Schleife, hier nur der Schlag auf der richtigen Seite
+                    let (origin, _, _, right) = surface(&r.track, r.ships[i].s, r.ships[i].x, r.ships[i].h);
+                    let pan = (p - origin).dot(right).signum() * 0.55;
+                    if f > 13.0 && (first || f > 20.0) {
+                        self.audio.play(Sfx::Crash, (f / 34.0).clamp(0.4, 1.0), pan);
+                    } else if first {
+                        self.audio.play(Sfx::Rail, (f / 13.0).clamp(0.4, 1.0), pan);
+                    }
                     if let Some(c) = self.cams.get_mut(h) {
                         c.shake = (f / 30.0).min(1.0);
                     }
@@ -889,7 +900,11 @@ impl App {
                 if n > 0. { self.show.bump(p, v * 1.08, f, first); }
                 effects::Burst::Bump.emit(&mut self.parts, &mut self.rng, p, v, emit);
                 for h in [a, b].into_iter().flatten() {
-                    self.audio.play(Sfx::Hit, (f / 30.0).clamp(0.35, 1.0), 0.0);
+                    // von der Seite, auf der der andere fährt
+                    let me = if r.ships[i].human == Some(h) { i } else { j };
+                    let other = if me == i { j } else { i };
+                    let pan = ((r.ships[other].x - r.ships[me].x) / 4.0).clamp(-1.0, 1.0) * 0.5;
+                    self.audio.play(Sfx::Hit, (f / 30.0).clamp(0.35, 1.0), pan);
                     if let Some(c) = self.cams.get_mut(h) {
                         c.shake = (f / 35.0).clamp(0.2, 1.0);
                     }
@@ -912,7 +927,11 @@ impl App {
                     self.audio.play(Sfx::Boom, if w.is_some() { 1.0 } else { n * 0.7 }, 0.0);
                 }
                 if let Some(h) = w {
-                    self.notify(h, "Ausgeschieden", "Dein Gleiter ist zerstört".into(), RED, 5);
+                    if r.mode == Mode::Knockout {
+                        self.notify(h, "Zerstört", "Gleich geht es weiter, die Uhr läuft".into(), RED, 6);
+                    } else {
+                        self.notify(h, "Ausgeschieden", "Dein Gleiter ist zerstört".into(), RED, 5);
+                    }
                 }
             }
             Event::Fall(i) => {
@@ -938,8 +957,27 @@ impl App {
                 let n = name(i);
                 if let Some(h) = who(by) {
                     self.audio.play(Sfx::Pick, 1.0, 0.0);
-                    self.note(h, "Abgeräumt", format!("{n} ist raus, Energie plus 25"), GOLD);
+                    // Im Abräumer meldet das die Zeitgutschrift
+                    if r.mode != Mode::Knockout { self.note(h, "Abgeräumt", format!("{n} ist raus, Energie plus 25"), GOLD); }
                 }
+            }
+            Event::Bonus(by, secs, chain) => {
+                if let Some(h) = who(by) {
+                    self.audio.play(Sfx::Lap, 1.0, 0.0);
+                    if chain > 1 { self.audio.play(Sfx::Win, 0.35, 0.0); }
+                    if let Some(c) = self.cams.get_mut(h) { c.shake = c.shake.max(0.6); }
+                    let kos = r.ships[by].kos;
+                    let sub = if chain > 1 { format!("Serie x{chain}, doppelte Zeit") } else { format!("{kos} abgeräumt") };
+                    self.notify(h, &format!("+{secs:.0} s"), sub, if chain > 1 { GOLD } else { MINT }, 5);
+                }
+            }
+            Event::Revive(i) => {
+                if who(i).is_some() {
+                    self.show.land(&self.frame_poses[i], vel(i), true);
+                    self.audio.play(Sfx::Ignite, 1.0, 0.0);
+                }
+                // keine Spur vom alten zum neuen Ort
+                if let Some(m) = self.motion.get_mut(i) { m.cut(); }
             }
             Event::Ram(i) => {
                 if who(i).is_some() {
@@ -1135,22 +1173,28 @@ impl App {
         for (i, s) in r.ships.iter().enumerate() {
             if s.state == State::Out {
                 // Platz halten, damit die Nummern stimmen
-                sc.ships.push(ShipDraw { craft: s.craft, model: Mat4::IDENTITY, hurt: 0.0, visible: false });
+                sc.ships.push(ShipDraw { craft: s.craft, model: Mat4::IDENTITY, hurt: 0.0, visible: false, edge: Default::default() });
                 continue;
             }
             let p = &self.frame_poses[i];
             let hurt = s.last_hit.map_or(0.0, |(_, t)| (1.0 - (r.time - t) * 4.0).clamp(0.0, 1.0));
-            sc.ships.push(ShipDraw { craft: s.craft, model: model(p.right, p.up, p.fwd, p.pos), hurt, visible: true });
+            sc.ships.push(ShipDraw { craft: s.craft, model: model(p.right, p.up, p.fwd, p.pos), hurt, visible: true, edge: self.motion[i].edge() });
             engines[i] = self.motion[i].engine(s, &self.save);
             sc.glows.push((p.pos - p.fwd * 4.0 + p.up * 0.4, engines[i].light * if s.boost_t > 0. { 1.7 } else { 1.2 }, engines[i].color));
         }
         if self.save.effects.collisions { sc.glows.extend(self.show.lights()); }
+        // Der Rand wirft sein Licht auf Bahn und Nachbarn
+        for (i, p) in self.frame_poses.iter().enumerate().filter(|(i, _)| r.ships[*i].active()) {
+            for (c, side) in self.motion[i].edge().into_iter().zip([-1.0, 1.0]) {
+                if c != Vec3::ZERO { sc.glows.push((p.pos + p.right * (side * 3.0) + p.up * 0.2, 0.7, c)); }
+            }
+        }
         if let (Some((c, g)), true) = (&self.ghost, r.time > 0.0) {
             if let Some([s, x, h, yaw]) = ghost_sample(g, r.time) {
                 let (p, t, n, rr) = surface(&r.track, s, x, h + 0.55);
                 let (sy, cy) = yaw.sin_cos();
                 let fw = (t * cy + rr * sy).normalize();
-                sc.ships.push(ShipDraw { craft: *c, model: model(fw.cross(n).normalize(), n, fw, p), hurt: -1.0, visible: true });
+                sc.ships.push(ShipDraw { craft: *c, model: model(fw.cross(n).normalize(), n, fw, p), hurt: -1.0, visible: true, edge: Default::default() });
             }
         }
         if let Some(view) = self.intro_view(r, [0, 0, w, h]) {
@@ -1194,7 +1238,7 @@ impl App {
             for (k, ship) in r.ships.iter().enumerate() {
                 if skip == Some(k) || !ship.active() { continue; }
                 self.motion[k].draw(&view, &self.frame_poses[k], &self.nozzles[ship.craft],
-                    engines[k], (r.time + r.lag) * 22.0 + k as f32, sp);
+                    engines[k], (r.time + r.lag) * 22.0 + k as f32, self.wide[ship.craft], sp);
             }
             self.show.draw(&view, false, self.save.effects.collisions, sp);
             for particle in &self.parts {
@@ -1268,7 +1312,7 @@ impl App {
         // Runde und Zeit
         let tr = pos2(full.right() - m, full.top() + m * 0.7);
         if r.mode == Mode::Knockout {
-            k.slant(tr, Align2::RIGHT_TOP, &time((150.0 - r.time).clamp(0.0, 150.0)), W::Bold, 46.0, PAPER);
+            k.slant(tr, Align2::RIGHT_TOP, &time(r.hunt.left), W::Bold, 46.0, if r.hunt.left < 10.0 { RED } else { PAPER });
             k.text(tr + vec2(0.0, 48.0 * z), Align2::RIGHT_TOP, "Restzeit", W::Medium, 22.0, DIM);
         } else {
             k.slant(tr, Align2::RIGHT_TOP, &time(clock), W::Bold, 46.0, PAPER);
@@ -1428,7 +1472,7 @@ impl App {
             }
         }
         let y = full.top() + 580.0 * z;
-        for (i, s) in ["Luftbremse mit Lenken zieht dich um enge Kurven. Halte den Drift und lass los: Das gibt einen kleinen Schub.",
+        for (i, s) in ["Luftbremse mit Lenken zieht dich um enge Kurven, Loslassen gibt Schub. Leuchtet dein Rand, schadet er Gegnern.",
             "Nase hoch fliegt weiter, Nase runter ist schneller. Kurz vor dem Aufsetzen Nase hoch: saubere Landung mit Schub.",
             "Ab Runde 2 kostet jeder Boost Energie. Grüne Streifen laden sie auf. Wo die Kante rot blinkt, fehlt die Bande.",
             "Klänge: MuldjordKit von Lars Muldjord (DrumGizmo), CC BY 4.0, bearbeitet. Gitarren und Bass: Karoryfer Samples, CC0."].iter().enumerate() {
@@ -1462,8 +1506,9 @@ impl App {
             let tt_label = if e.is_some_and(|e| e.time_trial.is_none()) && tt.is_some() { format!("~{}", f(tt)) } else { f(tt) };
             k.text(pos2(x + c[4] * z, y), Align2::LEFT_CENTER, &tt_label, W::Bold, 26.0, if tt.is_some() { PAPER } else { DIM });
         }
-        let ko = self.save.cups.get("Abräumer").copied().unwrap_or(0);
-        k.text(pos2(x, full.top() + 690.0 * z), Align2::LEFT_CENTER, &format!("Abräumer: {ko} Gegner in einem Lauf"), W::Bold, 28.0, PAPER);
+        let ko = self.save.cups.get(HUNT_KEY).copied().unwrap_or(0);
+        let old = self.save.cups.get("Abräumer").map_or(String::new(), |n| format!("   (früher in 150 s: {n})"));
+        k.text(pos2(x, full.top() + 690.0 * z), Align2::LEFT_CENTER, &format!("Abräumer: {ko} Gegner in einem Lauf{old}"), W::Bold, 28.0, PAPER);
         self.foot(k, full, "Esc zurück");
         if n.back || n.ok {
             self.go(Screen::Main);
@@ -1658,7 +1703,15 @@ impl eframe::App for App {
                 charge: s.charge,
                 slide: ((s.slip.abs() - 8.0) / 40.0).clamp(0.0, 1.0),
                 air: s.h > 0.4,
+                scrape: sound::scraping(&r.track, s).0,
+                side: sound::scraping(&r.track, s).1,
+                place: sound::place(&r.track, s),
             };
+            if eng.on {
+                let cues = self.ear.listen(&r.track, s, dt);
+                if cues.portal { self.audio.play(Sfx::Portal, (s.vs / 260.0).clamp(0.3, 1.0), 0.0); }
+                if cues.ignite { self.audio.play(Sfx::Ignite, 0.9, 0.0); }
+            }
             // Gegner, die nah vorbeiziehen, rauschen hörbar vorbei
             let me = self.me(0);
             for (j, o) in r.ships.iter().enumerate().filter(|(j, o)| !still && *j != me && o.active()) {

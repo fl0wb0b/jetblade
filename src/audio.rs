@@ -3,6 +3,10 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+mod room;
+pub use room::Place;
+use room::Room;
+
 const RATE: f64 = 44_100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -12,7 +16,14 @@ pub enum Sfx {
     Boost,
     Pad,
     Hit,
+    /// leichter Kontakt mit der Bande
     Rail,
+    /// harter Einschlag in die Wand
+    Crash,
+    /// Triebwerk zündet nach dem Rollen
+    Ignite,
+    /// Druckstoß am Tunnelmund
+    Portal,
     Land,
     Boom,
     Ram,
@@ -35,13 +46,16 @@ macro_rules! ogg {
 }
 
 /// Jedes Geräusch mit seinen Fassungen; mehrere Fassungen wechseln sich ab.
-const CLIPS: [(Sfx, &[&[u8]]); 17] = [
+const CLIPS: [(Sfx, &[&[u8]]); 20] = [
     (Sfx::Beep, &[ogg!("beep")]),
     (Sfx::Go, &[ogg!("go")]),
     (Sfx::Boost, &[ogg!("boost")]),
     (Sfx::Pad, &[ogg!("pad")]),
     (Sfx::Hit, &[ogg!("hit0"), ogg!("hit1"), ogg!("hit2")]),
     (Sfx::Rail, &[ogg!("rail0"), ogg!("rail1"), ogg!("rail2")]),
+    (Sfx::Crash, &[ogg!("crash0"), ogg!("crash1"), ogg!("crash2")]),
+    (Sfx::Ignite, &[ogg!("ignite")]),
+    (Sfx::Portal, &[ogg!("portal")]),
     (Sfx::Land, &[ogg!("land")]),
     (Sfx::Boom, &[ogg!("boom")]),
     (Sfx::Ram, &[ogg!("ram")]),
@@ -54,7 +68,7 @@ const CLIPS: [(Sfx, &[&[u8]]); 17] = [
     (Sfx::Warn, &[ogg!("warn")]),
     (Sfx::Win, &[ogg!("win")]),
 ];
-const LOOPS: [&[u8]; 5] = [ogg!("engine"), ogg!("turbine"), ogg!("wind"), ogg!("jet"), ogg!("charge")];
+const LOOPS: [&[u8]; 7] = [ogg!("engine"), ogg!("turbine"), ogg!("wind"), ogg!("jet"), ogg!("charge"), ogg!("burner"), ogg!("scrape")];
 const MUSIC: [&[u8]; 8] = [ogg!("musik0"), ogg!("musik1"), ogg!("musik2"), ogg!("musik3"), ogg!("musik4"), ogg!("musik5"), ogg!("musik6"), ogg!("musik7")];
 const MARKS: &str = include_str!("../assets/sound/schleifen.txt");
 
@@ -89,6 +103,11 @@ pub struct Engine {
     /// Rutschen und Luftbremse
     pub slide: f32,
     pub air: bool,
+    /// Schleifen an der Wand, 0 bis 1, und die Seite: -1 links, 1 rechts
+    pub scrape: f32,
+    pub side: f32,
+    /// Raum um den Gleiter
+    pub place: Place,
 }
 
 #[derive(Default)]
@@ -239,9 +258,10 @@ struct Mixer {
     dt: f32,
     voices: Vec<Voice>,
     bank: Option<Arc<Bank>>,
-    /// geglättet: Tempo, Gas, an, Boost, Laden, Rutschen, Luft
-    eng: [f32; 7],
-    pos: [f64; 5],
+    /// geglättet: Tempo, Gas, an, Boost, Laden, Rutschen, Luft, Schrammen, Seite
+    eng: [f32; 9],
+    pos: [f64; 7],
+    room: Room,
     lp: [[f32; 2]; 2],
     seed: u32,
     turn: usize,
@@ -258,7 +278,7 @@ struct Mixer {
 impl Mixer {
     fn new(rate: f32) -> Mixer {
         Mixer {
-            step: RATE / rate as f64, dt: 1.0 / rate, voices: vec![], bank: None, eng: [0.0; 7], pos: [0.0; 5], lp: [[0.0; 2]; 2], seed: 9_871_231, turn: 0,
+            step: RATE / rate as f64, dt: 1.0 / rate, voices: vec![], bank: None, eng: [0.0; 9], pos: [0.0; 7], room: Room::new(rate), lp: [[0.0; 2]; 2], seed: 9_871_231, turn: 0,
             song: None, id: 0, mark: (0, 0), mpos: 0.0, fade: 0.0, mlp: [0.0; 2], dip: 0.0, gain: 1.0,
         }
     }
@@ -275,12 +295,12 @@ impl Mixer {
         let set = &b.fx[&k];
         self.turn += 1;
         // gleiche Geräusche nicht stapeln
-        if self.voices.iter().filter(|v| v.kind == k).count() >= if matches!(k, Sfx::Hit | Sfx::Rail | Sfx::Pass) { 3 } else { 2 } || self.voices.len() > 20 {
+        if self.voices.iter().filter(|v| v.kind == k).count() >= if matches!(k, Sfx::Hit | Sfx::Rail | Sfx::Crash | Sfx::Pass) { 3 } else { 2 } || self.voices.len() > 20 {
             return;
         }
         let vary = match k {
-            Sfx::Hit | Sfx::Rail | Sfx::Pass | Sfx::Ram | Sfx::Boom | Sfx::Land => 0.16,
-            Sfx::Boost | Sfx::Pad => 0.05,
+            Sfx::Hit | Sfx::Rail | Sfx::Crash | Sfx::Pass | Sfx::Ram | Sfx::Boom | Sfx::Land => 0.16,
+            Sfx::Boost | Sfx::Pad | Sfx::Ignite | Sfx::Portal => 0.05,
             _ => 0.0,
         };
         let rate = 1.0 + (self.rnd() - 0.5) * vary;
@@ -288,6 +308,7 @@ impl Mixer {
             Sfx::Boom => 0.55,
             Sfx::Boost | Sfx::Go | Sfx::Win | Sfx::Final => 0.35,
             Sfx::Hit => 0.25 * vol,
+            Sfx::Crash => 0.40 * vol,
             _ => 0.0,
         });
         let p = pan.clamp(-1.0, 1.0);
@@ -298,10 +319,12 @@ impl Mixer {
         let (mut target, mut mv, mut sv, mut duck) = (self.eng, 0.5, 0.7, 0.0);
         let mut swap = None;
         let mut new = vec![];
+        let mut place = Place::OPEN;
         if let Ok(mut s) = sh.lock() {
             let e = s.eng;
             let b = |x: bool| if x { 1.0 } else { 0.0 };
-            target = [e.speed, e.gas, b(e.on), b(e.boost), b(e.charge), e.slide, b(e.air)];
+            target = [e.speed, e.gas, b(e.on), b(e.boost), b(e.charge), e.slide, b(e.air), e.scrape, e.side];
+            place = if e.on { e.place } else { Place::OPEN };
             (mv, sv, duck) = (s.music_vol, s.sfx_vol, s.duck);
             new.append(&mut s.queue);
             if self.bank.is_none() {
@@ -319,25 +342,30 @@ impl Mixer {
         let (dt, step) = (self.dt, self.step);
         let bank = self.bank.clone();
         for fr in out.chunks_mut(ch.max(1)) {
-            let quick = [5.0, 9.0, 7.0, 10.0, 8.0, 12.0, 14.0];
-            for i in 0..7 {
+            // Schrammen setzt sofort ein und reißt schnell ab
+            let quick = [5.0, 9.0, 7.0, 10.0, 8.0, 12.0, 14.0, if target[7] > self.eng[7] { 45.0 } else { 13.0 }, 20.0];
+            for i in 0..9 {
                 self.eng[i] += (target[i] - self.eng[i]) * dt * quick[i];
             }
-            let [sp, gas, on, boost, charge, slide, air] = self.eng;
+            let [sp, gas, on, boost, charge, slide, air, scrape, side] = self.eng;
+            let closed = self.room.closed();
             let (mut l, mut r) = (0.0f32, 0.0f32);
             if let (true, Some(b)) = (on > 0.002, &bank) {
                 // Drehzahl folgt dem Tempo, Gas hebt sie leicht an, in der Luft dreht das Triebwerk hoch
                 let rev = 0.62 + 0.88 * sp + 0.10 * gas + 0.16 * boost + 0.10 * air;
-                let rates = [rev, 0.50 + 0.85 * sp + 0.12 * boost + 0.08 * air, 0.7 + 0.6 * sp, 0.75 + 0.35 * sp + 0.25 * boost, 1.0];
+                let rates = [rev, 0.50 + 0.85 * sp + 0.12 * boost + 0.08 * air, 0.7 + 0.6 * sp, 0.75 + 0.35 * sp + 0.25 * boost, 1.0, 0.80 + 0.26 * sp + 0.16 * boost, 0.70 + 0.55 * sp];
                 let vol = [
                     0.62 * (0.55 + 0.45 * gas),
-                    0.40 * sp * (0.45 + 0.55 * gas),
+                    0.24 * sp * (0.45 + 0.55 * gas),
                     0.75 * sp * sp + 0.55 * slide,
                     0.14 * gas * (0.72 + 0.28 * sp.min(1.0)) + 0.80 * boost,
                     0.7 * charge,
+                    // Der Brenner trägt den Klang: unter Last da, beim Boost voll auf
+                    gas * (0.46 + 0.36 * sp.min(1.0)) + 0.55 * boost,
+                    0.95 * scrape,
                 ];
-                let mut v = [[0.0f32; 2]; 5];
-                for i in 0..5 {
+                let mut v = [[0.0f32; 2]; 7];
+                for i in 0..7 {
                     let c = &b.loops[i];
                     if c.is_empty() {
                         continue;
@@ -354,7 +382,9 @@ impl Mixer {
                     let x = v[0][c] + v[3][c];
                     self.lp[0][c] += (x - self.lp[0][c]) * cut;
                     self.lp[1][c] += (self.lp[0][c] - self.lp[1][c]) * cut;
-                    let y = (self.lp[1][c] + v[1][c] + v[2][c] + v[4][c]) * on * 0.8;
+                    // im Tunnel weniger Fahrtwind, dafür drückt das Triebwerk
+                    let near = 1.0 + 0.85 * if c == 0 { -side } else { side };
+                    let y = ((self.lp[1][c] + v[5][c]) * (1.0 + 0.22 * closed) + v[1][c] + v[2][c] * (1.0 - 0.45 * closed) + v[4][c] + v[6][c] * near.min(1.0)) * on * 0.8;
                     if c == 0 { l += y } else { r += y }
                 }
             }
@@ -368,8 +398,9 @@ impl Mixer {
                 v.pos += v.rate * step;
                 true
             });
-            l *= sv;
-            r *= sv;
+            let w = self.room.run([l, r], place, dt);
+            l = (l + w[0]) * sv;
+            r = (r + w[1]) * sv;
 
             if swap.is_some() {
                 self.fade -= dt * 2.2;
@@ -406,14 +437,15 @@ impl Mixer {
             }
             // Summenbegrenzer: schnell zu, langsam auf, Rest weich abgerundet
             let pk = l.abs().max(r.abs()) * self.gain;
-            if pk > 0.86 {
-                self.gain *= 1.0 - (pk - 0.86).min(0.5) * 0.12;
+            if pk > 0.80 {
+                self.gain *= 1.0 - (pk - 0.80).min(0.5) * 0.12;
             } else {
                 self.gain += (1.0 - self.gain) * dt * 3.0;
             }
             let lim = |x: f32| {
                 let a = x.abs();
-                if a < 0.85 { x } else { x.signum() * (0.85 + 0.14 * ((a - 0.85) / 0.14).tanh()) }
+                // Spitzen bleiben unter -1 dB, sonst verzerren manche Wandler
+                if a < 0.79 { x } else { x.signum() * (0.79 + 0.09 * ((a - 0.79) / 0.09).tanh()) }
             };
             let o = [lim(l * self.gain), lim(r * self.gain)];
             if ch == 1 {
@@ -467,6 +499,45 @@ mod tests {
         }
     }
 
+    /// Schreibt eine Fahrt als WAV zum Anhören: `HOERPROBE=/pfad/probe.wav cargo test hoerprobe -- --ignored`.
+    /// Frei fahren, Gas weg und wieder drauf, Tunnel mit Boost, Röhre, leichter und harter Wandkontakt.
+    #[test]
+    #[ignore = "Hörprobe, kein Regressionstest"]
+    fn hoerprobe() {
+        let sh = Mutex::new(Shared { music_vol: 0.0, sfx_vol: 0.8, bank: Some(Arc::new(Bank::load())), ..Default::default() });
+        let mut m = Mixer::new(48_000.0);
+        let mut all = vec![];
+        let mut done = std::collections::HashSet::new();
+        for i in 0..(29 * 100) {
+            let t = i as f32 / 100.0;
+            let within = |a: f32, b: f32| (a..b).contains(&t);
+            {
+                let mut s = sh.lock().unwrap();
+                let place = if within(6.0, 13.0) { Place::TUNNEL } else if within(14.5, 18.0) { Place::PIPE } else { Place::OPEN };
+                let scrape = if within(19.5, 20.0) { 0.9 } else if within(24.0, 26.2) { 1.0 } else { 0.0 };
+                s.eng = Engine {
+                    speed: (0.35 + t * 0.12).min(0.95) + if within(9.0, 11.0) { 0.15 } else { 0.0 } - if within(3.0, 4.2) { 0.1 } else { 0.0 } - if t > 24.0 { 0.2 } else { 0.0 },
+                    gas: if within(3.0, 4.2) { 0.0 } else { 1.0 },
+                    on: t < 27.5, boost: within(9.0, 10.5), scrape, side: 1.0, place, ..Default::default()
+                };
+                for (k, at, vol, pan) in [(Sfx::Ignite, 4.2, 0.9, 0.0), (Sfx::Portal, 6.0, 1.0, 0.0), (Sfx::Boost, 9.0, 1.0, 0.0), (Sfx::Portal, 13.0, 1.0, 0.0),
+                    (Sfx::Portal, 14.5, 1.0, 0.0), (Sfx::Portal, 18.0, 1.0, 0.0), (Sfx::Rail, 19.5, 0.8, 0.55), (Sfx::Crash, 24.0, 1.0, 0.55)] {
+                    if t >= at && done.insert((k, (at * 10.0) as i32)) { s.queue.push((k, vol, pan)); }
+                }
+            }
+            let mut b = vec![0.0f32; 960];
+            m.fill(&mut b, 2, &sh);
+            all.extend(b);
+        }
+        let mut w = Vec::with_capacity(44 + all.len() * 2);
+        let size = (all.len() * 2) as u32;
+        w.extend(b"RIFF"); w.extend((36 + size).to_le_bytes()); w.extend(b"WAVEfmt "); w.extend(16u32.to_le_bytes());
+        w.extend(1u16.to_le_bytes()); w.extend(2u16.to_le_bytes()); w.extend(48_000u32.to_le_bytes()); w.extend(192_000u32.to_le_bytes());
+        w.extend(4u16.to_le_bytes()); w.extend(16u16.to_le_bytes()); w.extend(b"data"); w.extend(size.to_le_bytes());
+        for x in &all { w.extend(((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()); }
+        std::fs::write(std::env::var("HOERPROBE").unwrap_or("hoerprobe.wav".into()), w).unwrap();
+    }
+
     /// Volles Getümmel: nichts darf übersteuern oder verstummen.
     #[test]
     fn full_mix_is_clean() {
@@ -475,14 +546,14 @@ mod tests {
             let mut s = sh.lock().unwrap();
             s.song = Some(Arc::new(decode(MUSIC[1])));
             s.song_id = 2;
-            s.eng = Engine { speed: 1.0, gas: 1.0, on: true, boost: true, ..Default::default() };
+            s.eng = Engine { speed: 1.0, gas: 1.0, on: true, boost: true, scrape: 1.0, side: 1.0, place: Place::TUNNEL, ..Default::default() };
         }
         let mut m = Mixer::new(48_000.0);
         let mut all = vec![];
         for i in 0..400 {
             if i % 25 == 0 {
                 let q = &mut sh.lock().unwrap().queue;
-                q.extend([(Sfx::Hit, 1.0, -0.4), (Sfx::Boost, 1.0, 0.0), (Sfx::Rail, 1.0, 0.5), (Sfx::Boom, 0.8, 0.0)]);
+                q.extend([(Sfx::Hit, 1.0, -0.4), (Sfx::Boost, 1.0, 0.0), (Sfx::Rail, 1.0, 0.5), (Sfx::Crash, 1.0, 0.5), (Sfx::Boom, 0.8, 0.0)]);
             }
             let mut b = vec![0.0f32; 2048];
             m.fill(&mut b, 2, &sh);
@@ -490,6 +561,6 @@ mod tests {
         }
         let peak = all.iter().fold(0.0f32, |a, x| a.max(x.abs()));
         println!("Spitze {peak:.2}, Pegel {:.2}", rms(&all));
-        assert!(peak < 1.0 && rms(&all) > 0.08 && all.iter().all(|x| x.is_finite()));
+        assert!(peak < 0.89 && rms(&all) > 0.08 && all.iter().all(|x| x.is_finite()));
     }
 }

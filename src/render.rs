@@ -38,6 +38,8 @@ pub struct ShipDraw {
     pub model: Mat4,
     pub hurt: f32,
     pub visible: bool,
+    /// Leuchtender Rand beim Angriff: Farbe links und rechts, schwarz heißt aus.
+    pub edge: [Vec3; 2],
 }
 
 /// Additive Leuchtpunkte: Position, uv, Farbe, Stärke.
@@ -570,6 +572,9 @@ impl Renderer {
             self.lit.f(gl, "uGlowGain", 1.0);
             self.lit.f(gl, "uHurt", 0.0);
             self.lit.i(gl, "uVeil", 0);
+            self.lit.f(gl, "uShell", 0.0);
+            self.lit.v3(gl, "uEdgeL", Vec3::ZERO);
+            self.lit.v3(gl, "uEdgeR", Vec3::ZERO);
             let mut near: Vec<&(Vec3, f32, Vec3)> = Vec::new();
             if !s.showroom {
                 near.extend(s.glows.iter());
@@ -596,7 +601,23 @@ impl Renderer {
                 }
                 self.lit.m(gl, "uModel", sh.model);
                 self.lit.f(gl, "uHurt", sh.hurt);
+                self.lit.v3(gl, "uEdgeL", sh.edge[0]);
+                self.lit.v3(gl, "uEdgeR", sh.edge[1]);
                 Self::draw(gl, &self.ships[sh.craft], &(vp * sh.model));
+                if sh.edge != [Vec3::ZERO; 2] {
+                    // Leuchtende Hülle knapp über dem Rumpf, sichtbar als Saum um die Kontur
+                    gl.enable(glow::BLEND);
+                    gl.blend_equation(glow::FUNC_ADD);
+                    gl.blend_func_separate(glow::ONE, glow::ONE_MINUS_SRC_ALPHA, glow::ZERO, glow::ONE);
+                    gl.depth_mask(false);
+                    for k in 1..=[1, 3, 4][s.quality.min(2)] {
+                        self.lit.f(gl, "uShell", k as f32);
+                        Self::draw(gl, &self.ships[sh.craft], &(vp * sh.model));
+                    }
+                    self.lit.f(gl, "uShell", 0.0);
+                    gl.depth_mask(true);
+                    gl.disable(glow::BLEND);
+                }
             }
             // Himmel
             gl.use_program(Some(self.sky.p));

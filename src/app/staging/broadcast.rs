@@ -97,7 +97,7 @@ impl App {
             Shot::Track => {
                 k.fade_x(l.rect(0., 410., 850., 225.), a(BASE, 0.96), a(BASE, 0.));
                 let spec = if r.mode == Mode::Knockout {
-                    format!("Offene Runden    /    max. {LIMIT} s")
+                    format!("Endlos    /    Start mit {:.0} s", crate::sim::hunt::START_TIME)
                 } else {
                     format!(
                         "{} Runden    /    {}",
@@ -114,7 +114,7 @@ impl App {
                         "Bestleistung    /    {} abgeräumt",
                         self.save
                             .cups
-                            .get("Abräumer")
+                            .get(HUNT_KEY)
                             .map_or("—".into(), usize::to_string)
                     ),
                     (Some(id), _) => {

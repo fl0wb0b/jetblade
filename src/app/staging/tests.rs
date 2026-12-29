@@ -160,17 +160,18 @@ fn outcome_and_missing_records() {
     assert_eq!(outcome(Mode::Time, s, false).0, "Im Ziel");
 }
 #[test]
-fn knockout_keeps_its_original_end_conditions() {
+fn knockout_ends_only_with_the_clock() {
     let mut r = field(Mode::Knockout);
-    r.time = LIMIT as f32;
+    r.time = 900.;
     assert!(!complete(&r));
-    r.time += DT;
-    assert!(complete(&r));
-    r.time = 0.;
-    for s in &mut r.ships[..29] {
+    // weder ein leeres Feld noch der eigene Crash beenden den Lauf
+    for s in &mut r.ships {
         s.state = State::Out;
     }
+    assert!(!complete(&r));
+    r.hunt.left = 0.;
     assert!(complete(&r));
+    assert_eq!(outcome(Mode::Knockout, &r.ships[29], false).0, "Zeit abgelaufen");
 }
 #[test]
 fn cup_history_ties_retries_and_final_cut() {

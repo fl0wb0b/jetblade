@@ -143,7 +143,7 @@ impl Telemetry {
             }
             t.done = s.finish.is_some()
                 || !s.active()
-                || r.mode == Mode::Knockout && r.time > LIMIT as f32;
+                || r.mode == Mode::Knockout && r.hunt.left <= 0.;
         }
     }
 }
@@ -213,16 +213,14 @@ impl Cup {
     }
 }
 pub(super) fn complete(r: &Race) -> bool {
+    // Der Abräumer endet nur mit der Uhr: Zerstörte kommen zurück, Gegner rücken nach
+    if r.mode == Mode::Knockout {
+        return r.hunt.left <= 0.;
+    }
     r.ships
         .iter()
         .filter(|s| s.human.is_some())
         .all(|s| s.finish.is_some() || s.state == State::Out)
-        || r.mode == Mode::Knockout
-            && (r.time > LIMIT as f32
-                || r.ships
-                    .iter()
-                    .filter(|s| s.human.is_none())
-                    .all(|s| !s.active()))
 }
 fn best(s: &Ship) -> Option<f32> {
     s.laps.iter().copied().min_by(f32::total_cmp)
@@ -241,17 +239,18 @@ fn label(m: Mode) -> &'static str {
     match m {
         Mode::Cup => "Cup",
         Mode::Time => "Zeitrennen",
-        Mode::Knockout => "Ausschalten",
+        Mode::Knockout => "Abräumer",
         Mode::Single => "Einzelrennen",
         Mode::Duel => "Duell",
     }
 }
 fn outcome(m: Mode, s: &Ship, record: bool) -> (&'static str, Color32) {
-    if s.state == State::Out && s.finish.is_none() {
+    if s.state == State::Out && s.finish.is_none() && m != Mode::Knockout {
         return ("Ausgeschieden", RED);
     }
     match m {
-        Mode::Knockout => ("Zeitwertung", GOLD),
+        Mode::Knockout if record => ("Neuer Bestwert", MINT),
+        Mode::Knockout => ("Zeit abgelaufen", GOLD),
         Mode::Time if record => ("Neue Bestzeit", MINT),
         Mode::Time => ("Im Ziel", ICE),
         _ if s.place == 1 => ("Sieg", GOLD),

@@ -517,7 +517,7 @@ impl Panel<'_> {
         let d = self.dim;
         let ko = r.mode == Mode::Knockout;
         let clock = if ko {
-            (150. - r.time).clamp(0., 150.)
+            r.hunt.left
         } else {
             s.finish.unwrap_or(r.time.max(0.))
         };
@@ -538,7 +538,7 @@ impl Panel<'_> {
             &time(clock),
             W::Black,
             40.,
-            PAPER,
+            if ko && clock < 10. { RED } else { PAPER },
         );
         if !details {
             return;
