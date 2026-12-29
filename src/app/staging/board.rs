@@ -503,7 +503,7 @@ impl App {
                 let (status, color) = if s.finish.is_some() {
                     ("Ziel", MINT)
                 } else if s.active() {
-                    ("Bahn", STEEL)
+                    (if r.mode == Mode::Knockout { "Dabei" } else { "Bahn" }, if r.mode == Mode::Knockout { MINT } else { STEEL })
                 } else {
                     ("Aus", RED)
                 };

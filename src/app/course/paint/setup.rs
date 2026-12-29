@@ -180,7 +180,7 @@ impl App {
         line(k, r, 475., LINE);
         let rule = match self.mode {
             Mode::Cup => "Punktewertung über die gesamte Serie",
-            Mode::Knockout => "Jeder Rausgekickte bringt Zeit",
+            Mode::Knockout => "Wer als Letzter übrig bleibt, gewinnt",
             Mode::Duel => "Geteilter Bildschirm für zwei Piloten",
             _ => "Ein Rennen auf dem gewählten Kurs",
         };

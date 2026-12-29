@@ -30,9 +30,9 @@ mod staging;
 
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
 const LAPS: i32 = 3;
-/// Bestwert des endlosen Abräumers. Der alte Wert unter "Abräumer" zählte in festen 150 Sekunden
+/// Bestwert des Abräumers: meiste Abschüsse in einem Lauf. Der alte Wert unter "Abräumer" zählte in festen 150 Sekunden
 /// und bleibt unberührt im Spielstand.
-const HUNT_KEY: &str = "Abräumer endlos";
+const HUNT_KEY: &str = "Abräumer Letzter";
 const LEVELS: [&str; 3] = ["Novize", "Profi", "Meister"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -821,6 +821,7 @@ impl App {
         if std::mem::replace(&mut self.stage.closed, true) { return; }
         let s = &r.ships[self.me(0)];
         let (finish, craft, kos, place) = (s.finish, s.craft, s.kos, s.place);
+        let won = self.mode == Mode::Knockout && s.active();
         let lap = s.laps.iter().copied().fold(f32::MAX, f32::min);
         let mut lap_record = false;
         if matches!(self.mode, Mode::Cup | Mode::Single | Mode::Time) && !self.auto && !self.online.on() {
@@ -859,7 +860,7 @@ impl App {
                 self.notify(0, "Neuer Rundenrekord", time(lap), MINT, 6);
             }
         }
-        if finish.is_some() && place <= 3 {
+        if finish.is_some() && place <= 3 || won {
             self.audio.play(Sfx::Win, 0.9, 0.0);
         }
     }
@@ -973,11 +974,8 @@ impl App {
                     self.audio.play(Sfx::Boom, if w.is_some() { 1.0 } else { n * 0.7 }, 0.0);
                 }
                 if let Some(h) = w {
-                    if r.mode == Mode::Knockout {
-                        self.notify(h, "Zerstört", "Gleich geht es weiter, die Uhr läuft".into(), RED, 6);
-                    } else {
-                        self.notify(h, "Ausgeschieden", "Dein Gleiter ist zerstört".into(), RED, 5);
-                    }
+                    let timeout = r.mode == Mode::Knockout && r.hunt.left <= 0.0;
+                    self.notify(h, if timeout { "Zeit abgelaufen" } else { "Ausgeschieden" }, "Dein Gleiter ist zerstört".into(), RED, 6);
                 }
             }
             Event::Fall(i) => {
@@ -1013,18 +1011,12 @@ impl App {
                     if chain > 1 { self.audio.play(Sfx::Win, 0.35, 0.0); }
                     if let Some(c) = self.cams.get_mut(h) { c.shake = c.shake.max(0.6); }
                     let kos = r.ships[by].kos;
-                    let sub = if chain > 1 { format!("Serie x{chain}, doppelte Zeit") } else { format!("{kos} abgeräumt") };
+                    let sub = if chain > 1 { format!("Serie x{chain}, doppelte Zeit") } else { format!("{kos} abgeräumt, noch {} dabei", r.alive()) };
                     self.notify(h, &format!("+{secs:.0} s"), sub, if chain > 1 { GOLD } else { MINT }, 5);
                 }
             }
-            Event::Revive(i) => {
-                if who(i).is_some() {
-                    self.show.land(&self.frame_poses[i], vel(i), true);
-                    self.audio.play(Sfx::Ignite, 1.0, 0.0);
-                }
-                // keine Spur vom alten zum neuen Ort
-                if let Some(m) = self.motion.get_mut(i) { m.cut(); }
-            }
+            // keine Spur vom alten zum neuen Ort
+            Event::Regroup(i) => if let Some(m) = self.motion.get_mut(i) { m.cut(); },
             Event::Ram(i) => {
                 if who(i).is_some() {
                     self.audio.play(Sfx::Ram, 1.0, 0.0);
@@ -1340,7 +1332,7 @@ impl App {
             }
             Mode::Knockout => {
                 let q = k.slant(tl, Align2::LEFT_TOP, &me.kos.to_string(), W::Black, 92.0, GOLD);
-                k.text(pos2(q.right() + 10.0 * z, q.bottom() - 18.0 * z), Align2::LEFT_BOTTOM, "abgeräumt", W::Medium, 26.0, PAPER);
+                k.text(pos2(q.right() + 10.0 * z, q.bottom() - 18.0 * z), Align2::LEFT_BOTTOM, &format!("abgeräumt, noch {} dabei", r.alive()), W::Medium, 26.0, PAPER);
             }
             _ => {
                 let q = k.slant(tl, Align2::LEFT_TOP, &me.place.to_string(), W::Black, 92.0, if me.place <= 3 { GOLD } else { PAPER });

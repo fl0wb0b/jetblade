@@ -64,7 +64,7 @@ const ITEMS: [Item; 10] = [
     },
     Item {
         label: "Abräumer",
-        description: "Kicke Gegner raus. Jeder Abschuss packt Zeit auf die Uhr.",
+        description: "Kicke alle raus und bleib als Letzter übrig. Jeder Abschuss bringt Zeit.",
         shot: Pack,
         action: Play(Mode::Knockout),
     },

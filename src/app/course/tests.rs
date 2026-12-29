@@ -94,7 +94,7 @@ fn measurements_match_closed_center_line_and_height_samples() {
         assert_eq!(t.len, m);
         assert_eq!((r.low, r.high), (low, high));
         assert_eq!(r.distance(Mode::Duel), km(m * 3.));
-        assert_eq!(r.distance(Mode::Knockout), "endlos");
+        assert_eq!(r.distance(Mode::Knockout), "offen");
         assert!(t.at(0.).pos.distance(t.at(t.len).pos) < 0.001);
         println!(
             "{i:02} {} | {m:.2} m | {:.2} m | {low:.2}..{high:.2} | {} | {}",

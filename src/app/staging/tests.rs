@@ -160,18 +160,23 @@ fn outcome_and_missing_records() {
     assert_eq!(outcome(Mode::Time, s, false).0, "Im Ziel");
 }
 #[test]
-fn knockout_ends_only_with_the_clock() {
+fn knockout_ends_when_the_player_is_out_or_alone() {
     let mut r = field(Mode::Knockout);
     r.time = 900.;
+    let me = r.ships.iter().position(|s| s.human.is_some()).unwrap();
     assert!(!complete(&r));
-    // weder ein leeres Feld noch der eigene Crash beenden den Lauf
-    for s in &mut r.ships {
-        s.state = State::Out;
-    }
-    assert!(!complete(&r));
-    r.hunt.left = 0.;
+    r.ships[me].state = State::Out;
     assert!(complete(&r));
-    assert_eq!(outcome(Mode::Knockout, &r.ships[29], false).0, "Zeit abgelaufen");
+    assert_eq!(outcome(Mode::Knockout, &r.ships[me], false).0, "Ausgeschieden");
+    r.ships[me].state = State::Racing;
+    for (i, s) in r.ships.iter_mut().enumerate() {
+        if i != me {
+            s.state = State::Out;
+        }
+    }
+    r.update_order();
+    assert!(complete(&r));
+    assert_eq!(outcome(Mode::Knockout, &r.ships[me], false).0, "Sieg");
 }
 #[test]
 fn cup_history_ties_retries_and_final_cut() {

@@ -347,7 +347,7 @@ impl Panel<'_> {
         };
         let is_time = r.mode == Mode::Time;
         let w = if ko {
-            188.
+            256.
         } else if is_time {
             298.
         } else {
@@ -409,16 +409,8 @@ impl Panel<'_> {
                 let up = state.place_dir > 0;
                 self.arrow(d.at(x + 46., cy - 13.), 7. + 5. * place_flash, up, color);
             }
-            if !ko {
-                self.text(
-                    x,
-                    cy + 12.,
-                    Align2::LEFT_CENTER,
-                    &format!("/ {}", r.ships.len()),
-                    24.,
-                    STEEL,
-                );
-            }
+            let total = if ko { format!("NOCH {}", r.alive()) } else { format!("/ {}", r.ships.len()) };
+            self.text(x, cy + 12., Align2::LEFT_CENTER, &total, 24., STEEL);
         }
         if !ko {
             let x = w - 51.;
@@ -453,11 +445,29 @@ impl Panel<'_> {
                 );
             }
         }
+        if ko && !compact && r.time > 0. {
+            self.leaders(r, s);
+        }
         if !compact && !ko && !is_time && s.place > 1 && s.active() && s.finish.is_none() {
             self.neighbour(r, s, &r.ships[r.order[s.place - 2]], true);
         }
         if !compact && !ko && !is_time && s.place < r.order.len() && s.active() && s.finish.is_none() {
             self.neighbour(r, s, &r.ships[r.order[s.place]], false);
+        }
+    }
+
+    /// Rangliste im Abräumer: die drei Besten und der eigene Platz.
+    fn leaders(&self, r: &Race, me: &Ship) {
+        let d = self.dim;
+        let own = (me.place > 3).then_some(me.place - 1);
+        for (row, p) in (0..3.min(r.order.len())).chain(own).enumerate() {
+            let s = &r.ships[r.order[p]];
+            let mine = s.human.is_some();
+            let y = 120. + 33. * row as f32;
+            self.plate(d.rect(20., y, 249., 30.), 7., a(NIGHT, 0.80));
+            self.text(37., y + 15., Align2::LEFT_CENTER, &format!("{}", p + 1), 20., if p == 0 { GOLD } else { STEEL });
+            self.text(68., y + 15., Align2::LEFT_CENTER, CRAFTS[s.craft].name, 20., if !s.active() { STEEL } else if mine { GOLD } else { PAPER });
+            self.text(251., y + 15., Align2::RIGHT_CENTER, &format!("{} K.O.", s.kos), 20., if mine { GOLD } else { STEEL });
         }
     }
 

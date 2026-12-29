@@ -7,7 +7,7 @@ Stand 29. Dezember 2026.
 | **Bildrate mit neuer Grafik** | Karten, Schatten und Effekte brauchen mehr Leistung als 0.2.0. Auf einer RTX 3060 unter Windows lief es in zwei Cup-Rennen flüssig, schwächere Grafikkarten, Mac und Linux sind nicht gemessen. Ruckelt es, in den Optionen die Grafikstufe senken: Die niedrigste lässt Fernschatten, Abdunklung und Sonnenstrahlen weg. |
 | **Looks Plakat, Beton und Glas** | Neues Licht und Effekte wurden vor allem im Look „Klar“ geprüft. |
 | **Alte Bestzeiten** | Rekorde und Geister aus 0.2.0 bleiben erhalten. Das Höchsttempo des Tuning-Reglers ist etwas niedriger, Bestzeiten mit vollem Höchsttempo sind dadurch schwerer zu schlagen. |
-| **Bestwert im Abräumer** | Der endlose Abräumer zählt neu. Der alte Bestwert aus 150 Sekunden bleibt gespeichert und steht bei den Bestzeiten daneben. |
+| **Bestwert im Abräumer** | Der neue Abräumer zählt getrennt. Der alte Bestwert aus 150 Sekunden bleibt gespeichert und steht bei den Bestzeiten daneben. |
 | **Balance von Angriffen und Abräumer** | Schaden der Luftbremse und Zeitgutschriften sind nur in der Simulation gemessen, nicht mit Spielern. |
 | **Gering · Hilfe im Duell** | Die Seite „Steuerung“ teilt sich eine Spalte für Solo und P1. Sie nennt auch im Duell Pfeile und Umschalt. Tatsächlich gehören die Pfeile P2. P1 nutzt WASD und senkt die Nase mit X. Die Eingabelogik und der Hilfetext stehen in getrennten Tabellen in `src/app.rs`. Die [README](../../README.md) zeigt die tatsächliche Belegung. Keine Codeänderung im Freeze. |
 | **Gering · Abweichende Modusnamen** | In der Rennpräsentation verwendet das Banner in `src/app/staging.rs` „Zeitrennen“. Gemeint ist „Zeitfahren“ aus dem Hauptmenü. Ursache sind separate Beschriftungstabellen. Kein Einfluss auf die Regeln. |

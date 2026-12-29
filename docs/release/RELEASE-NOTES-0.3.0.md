@@ -1,4 +1,4 @@
-**Mehrspieler, neue Welten und Sound** · zusammen übers Netz fahren, alle Gleiter und Karten neu gebaut, dazu neues Licht, neuer Ton, leuchtende Angriffe und ein endloser Abräumer.
+**Mehrspieler, neue Welten und Sound** · zusammen übers Netz fahren, alle Gleiter und Karten neu gebaut, dazu neues Licht, neuer Ton, leuchtende Angriffe und ein neuer Abräumer.
 
 ![Start und Rennen](https://raw.githubusercontent.com/fl0wb0b/jetblade/v0.3.0/docs/rennen.jpg)
 
@@ -8,7 +8,7 @@
 - **Licht und Oberflächen:** weite Schatten, Sonnenstrahlen und echte Struktur auf Fahrbahn, Fels und Eis.
 - **Effekte:** stärkere Triebwerke, Druckwelle beim Boost, Funken, Rauch und Explosionen. Schnee, Sand und Regen ziehen am Fahrer vorbei.
 - **Start und Anzeigen:** Ampel mit fünf Lampen, Energie mit Marken je Boost, Abstand zum Vorder- und Hintermann, Warnpfeile für Gegner im Rücken.
-- **Abräumer:** jetzt endlos. Start mit 60 Sekunden, jeder Rausgekickte bringt Zeit, in einer Serie das Doppelte. Es kommen immer neue Gegner nach.
+- **Abräumer:** Der Letzte gewinnt. 30 Gleiter, niemand kommt zurück, eine Rangliste zählt mit. Jeder Rausgekickte bringt Zeit auf deine Uhr, in einer Serie das Doppelte.
 - **Angriffe:** Die Luftbremse fährt links oder rechts eine rote Klinge aus und macht dort Schaden, der Drehangriff zieht einen violetten Ring um den Gleiter.
 - **Ton:** Tunnel und Röhren hallen, das Triebwerk hat einen hörbaren Brenner, Wandkontakte klingen je nach Wucht anders.
 - **KI:** überholt sauberer, nutzt Windschatten und Boost gezielt, hat gute und schlechte Phasen und macht Fehler, auf Novize öfter als auf Meister.

@@ -38,7 +38,7 @@ Jeder Prüfer verwendet eine eigene Kopie. Testet dasselbe ZIP und vergleicht vo
 - [ ] Zwischen mehreren Piloten wechseln. Karte, Modell, Werte und Abstimmung müssen zusammenpassen. Beide Tuning-Enden und Rücksetzen prüfen. Auswahl, Kursvorschau, Setup und Zurück-Navigation kontrollieren.
 - [ ] **Einzelrennen** · Drei Runden auf Weite See, dann eine Zufallsbahn. Geradeauslauf, Luftbremse, Drift, Energie und Boost ab Runde zwei bewerten. Prüfen, ob Lenkeingaben nach Pause oder Fokusverlust hängen bleiben.
 - [ ] **Zeitfahren** · Einen festen Kurs allein beenden, denselben Kurs erneut fahren. Rekord, Geist und Zeitdifferenz prüfen. Ein langsamerer Lauf darf den besseren Wert nicht ersetzen. Keine Gegner oder zufällige Bahn.
-- [ ] **Abräumer** · Die Anzeige beginnt mit 60 Sekunden. Einen Gegner ausschalten: Zähler und Restzeit steigen, zwei kurz hintereinander bringen das Doppelte. Bis zum Ablauf der Uhr spielen und Wertung mit dem Zähler vergleichen.
+- [ ] **Abräumer** · Die Anzeige beginnt mit 60 Sekunden. Einen Gegner ausschalten: Zähler und Restzeit steigen, „noch“ sinkt, die Rangliste passt. Selbst ausscheiden beendet den Lauf. Als Letzter übrig bleiben zeigt „Sieg“.
 - [ ] Intro einmal komplett ansehen, dann Teilabschnitte weiterschalten und einmal überspringen. Beide Countdowns und alle drei Präsentationsprofile prüfen. Der Rennstart darf sich nicht verdoppeln. Rennanalyse, Zeiten und Platz nach der Auslaufphase vergleichen.
 - [ ] Alle drei HUD-Stile testen, Kontrast, Minimap, Effekte und Kamera ändern. Prüfen, ob Kurven, Sprünge, Loopings und schnelle Richtungswechsel gut lesbar bleiben.
 

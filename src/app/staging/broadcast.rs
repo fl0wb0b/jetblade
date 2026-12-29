@@ -97,7 +97,7 @@ impl App {
             Shot::Track => {
                 k.fade_x(l.rect(0., 410., 850., 225.), a(BASE, 0.96), a(BASE, 0.));
                 let spec = if r.mode == Mode::Knockout {
-                    format!("Endlos    /    Start mit {:.0} s", crate::sim::hunt::START_TIME)
+                    format!("Der Letzte gewinnt    /    {:.0} s", crate::sim::hunt::START_TIME)
                 } else {
                     format!(
                         "{} Runden    /    {}",
@@ -402,7 +402,7 @@ impl App {
             graphics.skew(rect, a(BASE, 0.89));
             name(&u, box_at - vec2(0., 32. * z), MID, title, 57., 500., col);
             let detail = match r.mode {
-                Mode::Knockout => format!("{} abgeräumt", s.kos),
+                Mode::Knockout => format!("Platz {}    /    {} abgeräumt{}", s.place, s.kos, if self.new_best { ", neuer Bestwert" } else { "" }),
                 Mode::Time => clock(s.finish),
                 _ if s.finish.is_some() => format!("Platz {}    /    {}", s.place, clock(s.finish)),
                 _ => CRAFTS[s.craft].name.to_string(),

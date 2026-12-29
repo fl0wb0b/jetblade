@@ -75,8 +75,8 @@ pub enum Event {
     Ko(usize, usize),
     /// Abräumer: Zeitgutschrift in Sekunden und Länge der Serie
     Bonus(usize, f32, u32),
-    /// Abräumer: wieder auf der Bahn
-    Revive(usize),
+    /// Abräumer: an anderer Stelle wieder ans Feld gesetzt
+    Regroup(usize),
     Ram(usize),
     Finish(usize),
     /// Aufgesetzt; wahr = sauber abgefangen
@@ -361,11 +361,14 @@ impl Race {
     pub fn update_order(&mut self) {
         let len = self.track.len;
         let ships = &self.ships;
+        let hunt = self.mode == Mode::Knockout;
         self.order.sort_by(|&a, &b| {
             let key = |i: usize| -> (i32, f32) {
                 let s = &ships[i];
                 match (s.finish, s.state) {
                     (Some(t), _) => (0, t),
+                    // Im Abräumer zählt, wer am meisten rausgekickt hat
+                    (None, State::Racing) if hunt => (1, -(s.kos as f32 * 1000.0 + s.energy)),
                     (None, State::Racing) => (1, -s.progress(len)),
                     _ => (2, s.gone_t),
                 }
@@ -653,7 +656,8 @@ impl Race {
             top *= base + 0.045 * sh.skill + [0.016, 0.013, 0.009][level.min(2)] * form;
             if lead > f32::MIN && mode != Mode::Time {
                 let gap = lead - sh.progress(tr.len);
-                top *= 1.0 + (gap / 9000.0).clamp(-0.05, 0.045);
+                // Im Abräumer bleibt das Feld dicht beim Spieler, sonst sucht er die Letzten vergeblich
+                top *= 1.0 + if mode == Mode::Knockout { (gap / 800.0).clamp(-0.18, 0.08) } else { (gap / 9000.0).clamp(-0.05, 0.045) };
             }
             if sh.finish.is_some() {
                 top *= 0.8;
@@ -953,7 +957,8 @@ impl Race {
                     }
                     if npc {
                         dmg *= 0.2;
-                        blow *= 0.35;
+                        // Im Abräumer sollen sich auch die Gegner gegenseitig rauskicken
+                        blow *= if self.mode == Mode::Knockout { 0.6 } else { 0.35 };
                     } else if to.seat.is_some() {
                         // Gedränge soll wehtun, aber nicht das Rennen entscheiden
                         dmg *= [0.15, 0.18, 0.24][self.level.min(2)];

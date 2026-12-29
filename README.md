@@ -29,7 +29,7 @@ Eine Taste oder ein Klick öffnet das Hauptmenü. Für die erste Fahrt empfehlen
 | Cup fahren | Sammle über vier Rennen Punkte. Ab Lauf zwei gibt die letzte gültige Rennwertung die nächste Startaufstellung vor. |
 | Einzelrennen | Fahre drei Runden im Feld. Wähle eine feste Strecke oder eine zufällig erzeugte Bahn. |
 | Zeitfahren | Fahre allein drei Runden auf einem festen Kurs. Mit passendem gespeichertem Geist kannst du deine Fahrt vergleichen. |
-| Abräumer | Kicke Gegner raus, solange die Uhr läuft. Du startest mit 60 Sekunden, jeder Abschuss bringt anfangs 15 dazu, in einer Serie das Doppelte. Es kommen immer neue Gegner nach. |
+| Abräumer | 30 Gleiter, niemand kommt zurück, der Letzte gewinnt. Du startest mit 60 Sekunden, jeder Rausgekickte bringt 15 dazu, in einer Serie 30. Auch die Gegner kicken sich gegenseitig raus. |
 | Duell zu zweit | Fahrt im geteilten Bild gegeneinander und gegen die KI. Auch zwei identische Gleiter sind möglich. |
 | Mehrspieler | Bis zu acht Spieler fahren über Netzwerk oder Internet gegeneinander, auf Wunsch mit KI-Gegnern. |
 

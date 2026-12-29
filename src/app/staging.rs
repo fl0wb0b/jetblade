@@ -146,7 +146,7 @@ impl Telemetry {
             }
             t.done = s.finish.is_some()
                 || !s.active()
-                || r.mode == Mode::Knockout && r.hunt.left <= 0.;
+                || r.mode == Mode::Knockout && r.hunt_over();
         }
     }
 }
@@ -216,9 +216,9 @@ impl Cup {
     }
 }
 pub(super) fn complete(r: &Race) -> bool {
-    // Der Abräumer endet nur mit der Uhr: Zerstörte kommen zurück, Gegner rücken nach
+    // Im Abräumer gewinnt der Letzte
     if r.mode == Mode::Knockout {
-        return r.hunt.left <= 0.;
+        return r.hunt_over();
     }
     r.ships
         .iter()
@@ -248,12 +248,10 @@ fn label(m: Mode) -> &'static str {
     }
 }
 fn outcome(m: Mode, s: &Ship, record: bool) -> (&'static str, Color32) {
-    if s.state == State::Out && s.finish.is_none() && m != Mode::Knockout {
+    if s.state == State::Out && s.finish.is_none() {
         return ("Ausgeschieden", RED);
     }
     match m {
-        Mode::Knockout if record => ("Neuer Bestwert", MINT),
-        Mode::Knockout => ("Zeit abgelaufen", GOLD),
         Mode::Time if record => ("Neue Bestzeit", MINT),
         Mode::Time => ("Im Ziel", ICE),
         _ if s.place == 1 => ("Sieg", GOLD),
