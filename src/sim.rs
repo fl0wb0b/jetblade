@@ -6,6 +6,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 mod ai;
+pub mod hunt;
 use ai::Mistake;
 
 pub const DT: f32 = 1.0 / 120.0;
@@ -71,6 +72,10 @@ pub enum Event {
     Fall(usize),
     Lap(usize, f32, bool),
     Ko(usize, usize),
+    /// Abräumer: Zeitgutschrift in Sekunden und Länge der Serie
+    Bonus(usize, f32, u32),
+    /// Abräumer: wieder auf der Bahn
+    Revive(usize),
     Ram(usize),
     Finish(usize),
     /// Aufgesetzt; wahr = sauber abgefangen
@@ -190,6 +195,8 @@ pub struct Race {
     pub events: Vec<Event>,
     pub order: Vec<usize>,
     count: i32,
+    /// Nur im Abräumer von Bedeutung.
+    pub hunt: hunt::Hunt,
     /// Restzeit seit dem letzten Rechenschritt, für ruckelfreie Bilder.
     pub lag: f32,
 }
@@ -253,7 +260,11 @@ impl Race {
             })
             .collect::<Vec<_>>();
         let order = (0..ships.len()).collect();
-        Race { track, mode, laps, level, ships, time: -4.0, events: vec![], order, count: 4, lag: 0.0 }
+        let mut race = Race { track, mode, laps, level, ships, time: -4.0, events: vec![], order, count: 4, hunt: Default::default(), lag: 0.0 };
+        if mode == Mode::Knockout {
+            race.hunt_start();
+        }
+        race
     }
 
     /// Fliegender Start, für Titelbild und Tests.
@@ -359,6 +370,7 @@ impl Race {
     }
 
     pub fn step(&mut self, human: &[Input; 2], auto: bool) {
+        let from = self.events.len();
         self.time += DT;
         if self.count > 0 || self.time < 0.02 {
             let c = (-self.time).ceil() as i32;
@@ -384,6 +396,9 @@ impl Race {
             self.drive(i, inp, go, lead);
         }
         self.collide();
+        if go && self.mode == Mode::Knockout {
+            self.hunt_step(from);
+        }
         self.update_order();
     }
 
@@ -508,6 +523,9 @@ impl Race {
             }
         }
         let laps = self.laps;
+        // Hat ein Mensch diesen Gegner gerade weggestoßen?
+        let shoved = self.mode == Mode::Knockout && self.ships[i].human.is_none()
+            && self.ships[i].last_hit.is_some_and(|(by, t)| time - t < 1.2 && self.ships[by].human.is_some());
         let mode = self.mode;
         let ev = &mut self.events;
         let sh = &mut self.ships[i];
@@ -525,6 +543,13 @@ impl Race {
                     sh.state = State::Out;
                     sh.energy = 0.0;
                     ev.push(Event::Explode(i, surface(&tr, sh.s, sh.x, sh.h).0 + sh.fall_off));
+                    // Im Abräumer zählt auch, wen man von der Bahn stößt. Der Sturz selbst dauert 1,5 s
+                    if self.mode == Mode::Knockout && let Some((by, t)) = sh.last_hit && time - t < 4.0 && by != i {
+                        ev.push(Event::Ko(by, i));
+                        let k = &mut self.ships[by];
+                        k.kos += 1;
+                        k.energy = (k.energy + 25.0).min(100.0);
+                    }
                 }
                 return;
             }
@@ -785,7 +810,8 @@ impl Race {
                         sh.energy -= dmg;
                         sh.lost[1] += dmg;
                     } else {
-                        sh.energy -= dmg * 0.2;
+                        // Im Abräumer lohnt es sich, Gegner in die Wand zu drücken
+                        sh.energy -= if shoved { hit * 1.2 } else { dmg * 0.2 };
                     }
                     ev.push(Event::Rail(i, hit, surface(&tr, sh.s, sh.x + side * 1.8, 0.6).0));
                 }

@@ -169,9 +169,9 @@ impl App {
             k,
             r,
             445.,
-            if ko { "Zeitlimit" } else { "Runden je Rennen" },
+            if ko { "Startzeit" } else { "Runden je Rennen" },
             &if ko {
-                format!("{LIMIT} s")
+                format!("{:.0} s", crate::sim::hunt::START_TIME)
             } else {
                 LAPS.to_string()
             },
@@ -180,7 +180,7 @@ impl App {
         line(k, r, 475., LINE);
         let rule = match self.mode {
             Mode::Cup => "Punktewertung über die gesamte Serie",
-            Mode::Knockout => "Möglichst viele Gegner ausschalten",
+            Mode::Knockout => "Jeder Rausgekickte bringt Zeit",
             Mode::Duel => "Geteilter Bildschirm für zwei Piloten",
             _ => "Ein Rennen auf dem gewählten Kurs",
         };

@@ -64,7 +64,7 @@ const ITEMS: [Item; 9] = [
     },
     Item {
         label: "Abräumer",
-        description: "Schalte in 150 Sekunden möglichst viele Gegner aus.",
+        description: "Kicke Gegner raus. Jeder Abschuss packt Zeit auf die Uhr.",
         shot: Pack,
         action: Play(Mode::Knockout),
     },

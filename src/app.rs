@@ -29,7 +29,9 @@ mod staging;
 
 pub const STYLES: [&str; 4] = ["Klar", "Plakat", "Beton", "Glas"];
 const LAPS: i32 = 3;
-const LIMIT: i32 = 150;
+/// Bestwert des endlosen Abräumers. Der alte Wert unter "Abräumer" zählte in festen 150 Sekunden
+/// und bleibt unberührt im Spielstand.
+const HUNT_KEY: &str = "Abräumer endlos";
 const LEVELS: [&str; 3] = ["Novize", "Profi", "Meister"];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -432,11 +434,6 @@ impl App {
         let humans = if self.mode == Mode::Duel { 2 } else { 1 };
         let grid = grid::build(&mut self.rng, self.mode, false, &self.save, humans, self.cup.as_mut());
         let mut r = Race::new(tr, self.mode, LAPS, self.save.level, &grid, (self.rng.next() * 1e6) as u32);
-        if self.mode == Mode::Knockout {
-            for s in r.ships.iter_mut().filter(|s| s.human.is_none()) {
-                s.energy = 48.0;
-            }
-        }
         self.stage = staging::Stage::start(&r, self.save.presentation, self.jump.is_none());
         self.stage.capture_confirm(&self.pads);
         self.assign_pads();
@@ -801,7 +798,7 @@ impl App {
             }
         }
         if self.mode == Mode::Knockout && !self.auto {
-            let e = self.save.cups.entry("Abräumer".into()).or_insert(0);
+            let e = self.save.cups.entry(HUNT_KEY.into()).or_insert(0);
             if kos as usize > *e {
                 *e = kos as usize;
                 self.new_best = true;
@@ -930,7 +927,11 @@ impl App {
                     self.audio.play(Sfx::Boom, if w.is_some() { 1.0 } else { n * 0.7 }, 0.0);
                 }
                 if let Some(h) = w {
-                    self.notify(h, "Ausgeschieden", "Dein Gleiter ist zerstört".into(), RED, 5);
+                    if r.mode == Mode::Knockout {
+                        self.notify(h, "Zerstört", "Gleich geht es weiter, die Uhr läuft".into(), RED, 6);
+                    } else {
+                        self.notify(h, "Ausgeschieden", "Dein Gleiter ist zerstört".into(), RED, 5);
+                    }
                 }
             }
             Event::Fall(i) => {
@@ -956,8 +957,27 @@ impl App {
                 let n = name(i);
                 if let Some(h) = who(by) {
                     self.audio.play(Sfx::Pick, 1.0, 0.0);
-                    self.note(h, "Abgeräumt", format!("{n} ist raus, Energie plus 25"), GOLD);
+                    // Im Abräumer meldet das die Zeitgutschrift
+                    if r.mode != Mode::Knockout { self.note(h, "Abgeräumt", format!("{n} ist raus, Energie plus 25"), GOLD); }
                 }
+            }
+            Event::Bonus(by, secs, chain) => {
+                if let Some(h) = who(by) {
+                    self.audio.play(Sfx::Lap, 1.0, 0.0);
+                    if chain > 1 { self.audio.play(Sfx::Win, 0.35, 0.0); }
+                    if let Some(c) = self.cams.get_mut(h) { c.shake = c.shake.max(0.6); }
+                    let kos = r.ships[by].kos;
+                    let sub = if chain > 1 { format!("Serie x{chain}, doppelte Zeit") } else { format!("{kos} abgeräumt") };
+                    self.notify(h, &format!("+{secs:.0} s"), sub, if chain > 1 { GOLD } else { MINT }, 5);
+                }
+            }
+            Event::Revive(i) => {
+                if who(i).is_some() {
+                    self.show.land(&self.frame_poses[i], vel(i), true);
+                    self.audio.play(Sfx::Ignite, 1.0, 0.0);
+                }
+                // keine Spur vom alten zum neuen Ort
+                if let Some(m) = self.motion.get_mut(i) { m.cut(); }
             }
             Event::Ram(i) => {
                 if who(i).is_some() {
@@ -1292,7 +1312,7 @@ impl App {
         // Runde und Zeit
         let tr = pos2(full.right() - m, full.top() + m * 0.7);
         if r.mode == Mode::Knockout {
-            k.slant(tr, Align2::RIGHT_TOP, &time((150.0 - r.time).clamp(0.0, 150.0)), W::Bold, 46.0, PAPER);
+            k.slant(tr, Align2::RIGHT_TOP, &time(r.hunt.left), W::Bold, 46.0, if r.hunt.left < 10.0 { RED } else { PAPER });
             k.text(tr + vec2(0.0, 48.0 * z), Align2::RIGHT_TOP, "Restzeit", W::Medium, 22.0, DIM);
         } else {
             k.slant(tr, Align2::RIGHT_TOP, &time(clock), W::Bold, 46.0, PAPER);
@@ -1486,8 +1506,9 @@ impl App {
             let tt_label = if e.is_some_and(|e| e.time_trial.is_none()) && tt.is_some() { format!("~{}", f(tt)) } else { f(tt) };
             k.text(pos2(x + c[4] * z, y), Align2::LEFT_CENTER, &tt_label, W::Bold, 26.0, if tt.is_some() { PAPER } else { DIM });
         }
-        let ko = self.save.cups.get("Abräumer").copied().unwrap_or(0);
-        k.text(pos2(x, full.top() + 690.0 * z), Align2::LEFT_CENTER, &format!("Abräumer: {ko} Gegner in einem Lauf"), W::Bold, 28.0, PAPER);
+        let ko = self.save.cups.get(HUNT_KEY).copied().unwrap_or(0);
+        let old = self.save.cups.get("Abräumer").map_or(String::new(), |n| format!("   (früher in 150 s: {n})"));
+        k.text(pos2(x, full.top() + 690.0 * z), Align2::LEFT_CENTER, &format!("Abräumer: {ko} Gegner in einem Lauf{old}"), W::Bold, 28.0, PAPER);
         self.foot(k, full, "Esc zurück");
         if n.back || n.ok {
             self.go(Screen::Main);

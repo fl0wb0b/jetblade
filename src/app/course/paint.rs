@@ -442,7 +442,7 @@ impl Browser {
                 laps(mode).map_or("offen".into(), |n| n.to_string()),
             ),
             (
-                if timing { "Zeitlimit" } else { "Distanz" },
+                if timing { "Dauer" } else { "Distanz" },
                 route.distance(mode),
             ),
         ]

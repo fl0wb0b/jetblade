@@ -153,6 +153,11 @@ impl Motion {
         }
     }
 
+    /// Spur beenden, wenn der Gleiter an einen anderen Ort gesetzt wurde.
+    pub(super) fn cut(&mut self) {
+        self.path.clear();
+    }
+
     pub(super) fn drift_kick(&self) -> bool {
         self.kick
     }
