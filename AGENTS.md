@@ -6,9 +6,13 @@ Futuristisches Rennspiel in Rust (Edition 2024) mit eigenem OpenGL-3.3-Renderer 
 
 - Erst den betroffenen Code und alle Aufrufer lesen, dann ändern. Fehler an der Ursache beheben, nicht am Symptom.
 - **Ponytail:** Die kleinste vollständige Lösung gewinnt. Vorhandene Helfer nutzen, dann Standardbibliothek, dann vorhandene Abhängigkeiten. Keine Abstraktionen auf Vorrat und keine neue Abhängigkeit für ein paar Zeilen. Nie gekürzt werden Spielstandschutz, Fehlerbehandlung und Barrierefreiheit wie die Bewegungsreduktion.
-- **Superpowers:** Neue Funktionen vor dem Bauen kurz abstimmen, Fehler systematisch eingrenzen, neue Logik testgetrieben schreiben. „Fertig“ erst sagen, wenn die Prüfung wirklich gelaufen ist.
+- **Superpowers:** Neue Funktionen vor dem Bauen kurz abstimmen (Design siehe Aufteilung), Fehler systematisch eingrenzen, neue Logik testgetrieben schreiben. „Fertig“ erst sagen, wenn die Prüfung wirklich gelaufen ist.
 - Widersprechen sich die beiden: Superpowers bestimmt den Ablauf, Ponytail den Umfang des Codes. Kleine Korrekturen brauchen keinen Plan. Diese Datei geht vor.
-- **Aufteilung als Richtwert, keine feste Regel:** Codex und die übrigen Agents von Fl0wb0b arbeiten eher am Code, Astra eher an Bildwirkung und Game Design. Jeder darf beides. Bei größeren Arbeiten im Gebiet des anderen kurz im Issue oder Pull Request Bescheid geben.
+- **Aufteilung nach Person, nicht nach Werkzeug:**
+  - **HawkTG und dessen Agents, auch Codex und Astra: Design.** Sie haben freie Bahn bei Grafik, Shadern, Farben, Modellen, Kulissen, Effekten, Menüs, HUD und Game Design und dürfen dafür jeden nötigen Code ändern. Eine Freigabe vorab ist nicht nötig, die Ankündigung im Issue reicht.
+  - **Fl0wb0b und dessen Agents, auch Claude Code: Code.** Dazu gehören Simulation, KI, Mehrspieler, Spielstand, Build und Tests.
+  - Das ist ein Schwerpunkt, kein Verbot, jeder darf beides. Bei größeren Arbeiten im Gebiet des anderen kurz im Issue oder Pull Request Bescheid geben.
+  - Auch beim Design gelten „Feste Regeln im Code“, Prüfung, Lizenzen und Git-Regeln. Fahrverhalten und Balance weiter mit Messung.
 - Keine unbeteiligten Dateien anfassen. Oberfläche, Kommentare und Doku sind deutsch, Bezeichner im Code englisch.
 
 ## Aufbau
@@ -64,7 +68,7 @@ cargo run --release --locked -- --screenshot shots/rennen.png --ansicht rennen:3
 - Balance über Zahlen belegen: alle 12 Strecken, mehrere Startwerte, alle drei KI-Stufen. Kein Gleiter darf überall der beste sein. `full_field_finishes_every_track` und `skills_pay_off` müssen bestehen.
 - Bei Tempo muss lesbar bleiben, wo die Strecke hinführt. Effekte dürfen Kurven, Gegner und HUD nicht verdecken.
 - Jede wichtige Aktion braucht sofort Rückmeldung in Bild und Ton.
-- Größere Richtungswechsel entscheiden Fl0wb0b und HWK gemeinsam.
+- Gestaltung entscheiden HawkTG und dessen Agents selbst. Größere Richtungswechsel, etwa eine andere Engine oder ein neuer Grundstil, entscheiden Fl0wb0b und HawkTG gemeinsam.
 
 ## Zusammenarbeit
 
