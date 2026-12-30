@@ -9,10 +9,10 @@ Futuristisches Rennspiel in Rust (Edition 2024) mit eigenem OpenGL-3.3-Renderer 
 - **Superpowers:** Neue Funktionen vor dem Bauen kurz abstimmen (Design siehe Aufteilung), Fehler systematisch eingrenzen, neue Logik testgetrieben schreiben. „Fertig“ erst sagen, wenn die Prüfung wirklich gelaufen ist.
 - Widersprechen sich die beiden: Superpowers bestimmt den Ablauf, Ponytail den Umfang des Codes. Kleine Korrekturen brauchen keinen Plan. Diese Datei geht vor.
 - **Aufteilung nach Person, nicht nach Werkzeug:**
-  - **HawkTG und dessen Agents, auch Codex und Astra: Design.** Sie haben freie Bahn bei Grafik, Shadern, Farben, Modellen, Kulissen, Effekten, Menüs, HUD und Game Design und dürfen dafür jeden nötigen Code ändern. Eine Freigabe vorab ist nicht nötig, die Ankündigung im Issue reicht.
-  - **Fl0wb0b und dessen Agents, auch Claude Code: Code.** Dazu gehören Simulation, KI, Mehrspieler, Spielstand, Build und Tests.
-  - Das ist ein Schwerpunkt, kein Verbot, jeder darf beides. Bei größeren Arbeiten im Gebiet des anderen kurz im Issue oder Pull Request Bescheid geben.
-  - Auch beim Design gelten „Feste Regeln im Code“, Prüfung, Lizenzen und Git-Regeln. Fahrverhalten und Balance weiter mit Messung.
+  - **HawkTG und dessen Agents, auch Codex und Astra, dürfen alles machen**, ohne Freigabe vorab: Grafik, Shader, Farben, Modelle, Kulissen, Strecken, Effekte, Menüs, HUD, Ton, Texte, Game Design und den Code dafür. Die Ankündigung im Issue reicht.
+  - **Ausgenommen sind nur die wichtigen Code-Änderungen.** Die machen Fl0wb0b und dessen Agents, auch Claude Code: Fahrphysik, Rennlogik und KI (`src/sim.rs`, `src/sim/`), Mehrspieler (`src/net.rs`, `src/net/`), Spielstand (`src/save.rs`, `src/save/`), Abhängigkeiten, Build und Release (`Cargo.toml`, `build.rs`, `paket/`, `.github/`).
+  - Braucht ein Design dort eine Änderung, kurz ein Issue mit `@fl0wb0b` anlegen und den übrigen Teil weiterbauen.
+  - Für alle gelten weiter „Feste Regeln im Code“, Prüfung, Lizenzen und Git-Regeln.
 - Keine unbeteiligten Dateien anfassen. Oberfläche, Kommentare und Doku sind deutsch, Bezeichner im Code englisch.
 
 ## Aufbau
