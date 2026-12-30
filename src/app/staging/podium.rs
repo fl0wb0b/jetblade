@@ -197,7 +197,8 @@ impl App {
                 18.,
                 col,
             );
-            name(k, p(58.), LEFT, CRAFTS[id].pilot, 28., 207., PAPER);
+            let guest = self.online.name(r.ships[r.order[0]].seat);
+            name(k, p(58.), LEFT, guest.unwrap_or(CRAFTS[id].pilot), 28., 207., PAPER);
             fit_text(k, p(91.), LEFT, CRAFTS[id].name, 19., 206., STEEL);
         }
         for h in 0..if r.mode == Mode::Duel { 2 } else { 1 } {

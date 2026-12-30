@@ -390,7 +390,10 @@ impl App {
             );
             return true;
         }
-        if self.stage.closed || s.finish.is_some() || s.state == State::Out {
+        // Beim Zuschauen im Netzwerkrennen macht die Tafel nach kurzer Zeit Platz
+        let since = s.finish.map_or(s.gone_t, |t| r.time - t);
+        let watching = self.online.on() && !self.stage.closed && since > 4.0;
+        if !watching && (self.stage.closed || s.finish.is_some() || s.state == State::Out) {
             let local = !self.stage.closed;
             let (title, col) = outcome(r.mode, s, self.new_best);
             let u = Ink { p: k.p, k: z };
@@ -406,7 +409,7 @@ impl App {
             };
             text(&u, box_at + vec2(0., 15. * z), MID, &detail, 25., PAPER);
             let tail = if local {
-                "Zweiter Fahrer noch im Rennen"
+                if self.online.on() { "Du siehst jetzt den anderen zu" } else { "Zweiter Fahrer noch im Rennen" }
             } else if self.new_best && r.mode != Mode::Time {
                 "Neue Bestleistung"
             } else if self.stage.lap_record {

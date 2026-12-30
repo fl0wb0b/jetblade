@@ -6,6 +6,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 mod ai;
+pub mod state;
 use ai::Mistake;
 
 pub const DT: f32 = 1.0 / 120.0;
@@ -78,9 +79,13 @@ pub enum Event {
     Jump(usize),
 }
 
+#[derive(Clone)]
 pub struct Ship {
     pub craft: usize,
+    /// Spieler an diesem Bildschirm, für Kamera, Anzeige und Ton
     pub human: Option<usize>,
+    /// Platz in der Eingabeliste. Im Netzwerkrennen haben auch entfernte Spieler einen.
+    pub seat: Option<usize>,
     pub s: f32,
     pub lap: i32,
     pub x: f32,
@@ -134,6 +139,8 @@ pub struct Ship {
     lane: f32,
     seek: f32,
     rng: Rng,
+    /// Sichtbarer Rest einer Netzwerkkorrektur (längs, quer, Höhe, Gier), klingt weich aus
+    pub ease: [f32; 4],
 }
 
 impl Ship {
@@ -164,6 +171,8 @@ pub struct Race {
     count: i32,
     /// Restzeit seit dem letzten Rechenschritt, für ruckelfreie Bilder.
     pub lag: f32,
+    /// Plätze ohne Verbindung, dort lenkt die KI
+    pub away: u8,
 }
 
 pub struct Pose {
@@ -215,7 +224,7 @@ impl Race {
                 let s = track.len - 14.0 - row * 9.0;
                 let x = if grid.len() == 1 { 0.0 } else { [-0.42f32, 0.42][i % 2] * track.at(s).half };
                 Ship {
-                    craft: e.craft, human: e.human, s, lap: 0, x, h: 0.0, vh: 0.0, yaw: 0.0, vs: 0.0, vx: 0.0,
+                    craft: e.craft, human: e.human, seat: e.human, ease: [0.0; 4], s, lap: 0, x, h: 0.0, vh: 0.0, yaw: 0.0, vs: 0.0, vx: 0.0,
                     steer: 0.0, energy: 100.0, boost_t: 0.0, pad_t: 0.0, ram_t: 0.0, ram_dir: 0.0, spin_t: 0.0, cool: 0.0,
                     charge: false, draft: false, state: State::Racing, gone_t: 0.0, fall_off: Vec3::ZERO, fall_v: Vec3::ZERO,
                     lap_start: -1.0, laps: vec![], finish: None, place: i + 1, kos: 0, last_hit: None, rail_cd: 0.0, gas: 0.0,
@@ -225,7 +234,7 @@ impl Race {
             })
             .collect::<Vec<_>>();
         let order = (0..ships.len()).collect();
-        Race { track, mode, laps, level, ships, time: -4.0, events: vec![], order, count: 4, lag: 0.0 }
+        Race { track, mode, laps, level, ships, time: -4.0, events: vec![], order, count: 4, lag: 0.0, away: 0 }
     }
 
     /// Fliegender Start, für Titelbild und Tests.
@@ -243,9 +252,9 @@ impl Race {
         let sh = &self.ships[i];
         let sway = (self.time * 5.0 + i as f32).sin() * 0.05;
         let e = if sh.active() && self.time > 0.0 { self.lag } else { 0.0 };
-        let (s0, x0) = (sh.s + sh.vs * e, sh.x + sh.vx * e);
-        let (p, t, n, r) = surface(&self.track, s0, x0, sh.h + 0.55 + sway + sh.sus);
-        let (sy, cy) = sh.yaw.sin_cos();
+        let (s0, x0) = (sh.s + sh.vs * e + sh.ease[0], sh.x + sh.vx * e + sh.ease[1]);
+        let (p, t, n, r) = surface(&self.track, s0, x0, sh.h + 0.55 + sway + sh.sus + sh.ease[2]);
+        let (sy, cy) = (sh.yaw + sh.ease[3]).sin_cos();
         let mut flat = (t * cy + r * sy).normalize();
         let mut tilt = 1.0;
         if sh.spin_t > 0.0 {
@@ -330,7 +339,7 @@ impl Race {
         }
     }
 
-    pub fn step(&mut self, human: &[Input; 2], auto: bool) {
+    pub fn step(&mut self, inputs: &[Input], auto: bool) {
         self.time += DT;
         if self.count > 0 || self.time < 0.02 {
             let c = (-self.time).ceil() as i32;
@@ -343,13 +352,13 @@ impl Race {
         }
         let go = self.time >= 0.0;
         let n = self.ships.len();
-        let lead = self.ships.iter().filter(|s| s.human.is_some()).map(|s| s.progress(self.track.len)).fold(f32::MIN, f32::max);
+        let lead = self.ships.iter().filter(|s| s.seat.is_some()).map(|s| s.progress(self.track.len)).fold(f32::MIN, f32::max);
         for i in 0..n {
             let inp = if !self.ships[i].active() {
                 Input::default()
             } else {
-                match self.ships[i].human {
-                    Some(h) if !auto && self.ships[i].finish.is_none() => human[h.min(1)],
+                match self.ships[i].seat {
+                    Some(h) if !auto && self.ships[i].finish.is_none() && self.away >> h & 1 == 0 => inputs[h],
                     _ => self.think(i),
                 }
             };
@@ -359,7 +368,7 @@ impl Race {
         self.update_order();
     }
 
-    fn think(&mut self, i: usize) -> Input {
+    pub fn think(&mut self, i: usize) -> Input {
         let tr = self.track.clone();
         let me = &self.ships[i];
         let v = me.vs.max(60.0);
@@ -400,7 +409,7 @@ impl Race {
             if d > 0.0 && d < 55.0 && dx.abs() < 4.6 && o.vs < me.vs + 6.0 {
                 block += if dx >= 0.0 { -1.0 } else { 1.0 } * (1.0 - d / 60.0);
             }
-            if d.abs() < 5.0 && dx.abs() < 7.5 && dx.abs() > 2.0 && me.ram_t <= 0.0 && me.cool <= 0.0 && (me.seek > 0.45 || o.human.is_some() && me.seek > 0.25) {
+            if d.abs() < 5.0 && dx.abs() < 7.5 && dx.abs() > 2.0 && me.ram_t <= 0.0 && me.cool <= 0.0 && (me.seek > 0.45 || o.seat.is_some() && me.seek > 0.25) {
                 ram = dx.signum();
             }
         }
@@ -544,7 +553,7 @@ impl Race {
 
         // --- Lenken
         // schwere Gleiter lenken spürbar träger ein
-        let resp = if sh.human.is_some() { 10.5 - 4.0 * ((c.weight as f32 - 900.0) / 1200.0).clamp(0.0, 1.0) } else { 14.0 };
+        let resp = if sh.seat.is_some() { 10.5 - 4.0 * ((c.weight as f32 - 900.0) / 1200.0).clamp(0.0, 1.0) } else { 14.0 };
         sh.steer += (inp.steer - sh.steer) * resp * DT;
         let mut rate = sh.steer * turn_rate(sh.vs) * (0.94 + 0.12 * c.grip);
         let leaning = inp.lean != 0.0;
@@ -585,7 +594,7 @@ impl Race {
             top += 34.0;
             acc = acc.max(1.5);
         }
-        if sh.human.is_none() || sh.finish.is_some() {
+        if sh.seat.is_none() || sh.finish.is_some() {
             let base = [0.882, 0.926, 0.967][level.min(2)];
             top *= base + 0.045 * sh.skill + [0.016, 0.013, 0.009][level.min(2)] * form;
             if lead > f32::MIN && mode != Mode::Time {
@@ -739,7 +748,7 @@ impl Race {
             }
         } else {
             let lim = b.half - 2.1;
-            let guard = b.rail || sh.human.is_none() || sh.finish.is_some() || b.k != 0.0;
+            let guard = b.rail || sh.seat.is_none() || sh.finish.is_some() || b.k != 0.0;
             if guard && sh.x.abs() > lim {
                 let side = sh.x.signum();
                 let hit = (sh.vx * side).max(0.0);
@@ -752,7 +761,7 @@ impl Race {
                 if hit > 4.0 && sh.rail_cd <= 0.0 {
                     sh.rail_cd = 0.12;
                     let dmg = (hit * 0.14).min(11.0) * (1.35 - 0.8 * c.armor);
-                    if sh.finish.is_none() && sh.human.is_some() {
+                    if sh.finish.is_none() && sh.seat.is_some() {
                         sh.energy -= dmg;
                         sh.lost[1] += dmg;
                     } else {
@@ -777,7 +786,7 @@ impl Race {
                 sh.vs *= 1.0 - (0.0006 + hit * 0.0011).min(0.09);
                 if hit > 4.0 && sh.rail_cd <= 0.0 {
                     sh.rail_cd = 0.12;
-                    sh.energy -= (hit * 0.14).min(11.0) * (1.35 - 0.8 * c.armor) * if sh.human.is_some() && sh.finish.is_none() { 1.0 } else { 0.2 };
+                    sh.energy -= (hit * 0.14).min(11.0) * (1.35 - 0.8 * c.armor) * if sh.seat.is_some() && sh.finish.is_none() { 1.0 } else { 0.2 };
                     ev.push(Event::Rail(i, hit, surface(&tr, sh.s, sh.x - side * 1.8, 0.8).0));
                 }
             }
@@ -867,7 +876,7 @@ impl Race {
                     b.vx += side * 3.0;
                 }
                 let hurt = |from: &Ship, to: &mut Ship, id: usize, dir: f32| {
-                    let npc = from.human.is_none() && to.human.is_none();
+                    let npc = from.seat.is_none() && to.seat.is_none();
                     let mut dmg = force * 0.10;
                     let mut blow = 0.0;
                     let fresh = from.strike <= 0.0;
@@ -886,7 +895,7 @@ impl Race {
                     if npc {
                         dmg *= 0.2;
                         blow *= 0.35;
-                    } else if to.human.is_some() {
+                    } else if to.seat.is_some() {
                         // Gedränge soll wehtun, aber nicht das Rennen entscheiden
                         dmg *= [0.15, 0.18, 0.24][self.level.min(2)];
                         blow *= [0.26, 0.31, 0.40][self.level.min(2)];
@@ -900,7 +909,7 @@ impl Race {
                         let dmg = dmg * (1.45 - 0.9 * CRAFTS[to.craft].armor);
                         to.energy -= dmg;
                         to.lost[if blow > 0.0 { 3 } else { 2 }] += dmg;
-                        if blow > 0.0 || from.human.is_some() || npc || to.last_hit.is_none_or(|(_, t)| time - t > 0.9) {
+                        if blow > 0.0 || from.seat.is_some() || npc || to.last_hit.is_none_or(|(_, t)| time - t > 0.9) {
                             to.last_hit = Some((id, time));
                         }
                     }

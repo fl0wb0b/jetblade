@@ -139,6 +139,11 @@ impl Map {
             if s.human.is_none() && s.state != State::Out {
                 let lead = s.place == 1 && r.mode != crate::sim::Mode::Knockout;
                 let pos = map.pos(t, s.s);
+                // Mitspieler aus dem Netz
+                if s.seat.is_some() {
+                    k.p.circle(pos, 6.5 * z, MINT, Stroke::new(2. * z, INK));
+                    continue;
+                }
                 if own.is_some_and(|c| c.distance_sq(pos) < (10. * z).powi(2)) {
                     packed += 1;
                 }

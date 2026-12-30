@@ -10,6 +10,7 @@ enum Action {
     Stand,
     Results,
     Awards,
+    Lobby,
 }
 use Action::*;
 
@@ -103,6 +104,7 @@ impl App {
             Results => self.stage.show(Page::Race),
             Stand => self.stage.show(Page::Championship),
             Awards => self.open_awards(),
+            Lobby => self.to_lobby(),
         }
     }
     pub(in crate::app) fn results(
@@ -167,7 +169,11 @@ impl App {
             }
             return;
         }
-        let items = actions(r, self.cup.as_ref(), self.stage.page, self.stage.seen);
+        let mut items = actions(r, self.cup.as_ref(), self.stage.page, self.stage.seen);
+        if self.online.on() {
+            items.retain(|i| i.0 == Awards);
+            items.insert(0, (Lobby, "Zur Lobby"));
+        }
         let mut action = None;
         let mut change = 0;
         if input {
@@ -331,7 +337,7 @@ impl App {
                 k,
                 xy(l, x + 92., 146.),
                 LEFT,
-                car.pilot,
+                self.online.name(r.ships[r.order[j]].seat).unwrap_or(car.pilot),
                 22.,
                 stride - 111.,
                 PAPER,
@@ -399,7 +405,9 @@ impl App {
             let id = row_id(j);
             let s = &r.ships[r.order[j]];
             let y = 255. + (j - self.stage.offset) as f32 * 35.4;
-            let c = human(j).map_or(PAPER, |h| PLAYER[h]);
+            // Mitspieler aus dem Netz mit ihrem eigenen Namen
+            let guest = self.online.name(s.seat);
+            let c = human(j).map_or(if guest.is_some() { PLAYER[1] } else { PAPER }, |h| PLAYER[h]);
             let rect = l.rect(start, y - 17., space, 34.);
             k.p.rect_filled(
                 rect,
@@ -420,13 +428,13 @@ impl App {
             self.hangar
                 .portrait(k, id, l.rect(start + 42., y - 15., 30., 30.));
             let car = &CRAFTS[id];
-            let who = human(j).map_or(String::new(), |h| format!("P{}  ", h + 1));
+            let who = human(j).filter(|_| guest.is_none()).map_or(String::new(), |h| format!("P{}  ", h + 1));
             let mw = space - 80. - if cup.is_some() { 490. } else { 455. };
             fit_text(
                 k,
                 pos(81.),
                 LEFT,
-                &format!("{who}{}", car.pilot),
+                &format!("{who}{}", guest.unwrap_or(car.pilot)),
                 16.,
                 mw * 0.52,
                 c,
@@ -564,7 +572,7 @@ impl App {
             17.,
             c,
         );
-        name(k, at(130., 52.), LEFT, car.pilot, 27., 235., PAPER);
+        name(k, at(130., 52.), LEFT, self.online.name(s.seat).unwrap_or(car.pilot), 27., 235., PAPER);
         text(k, at(130., 79.), LEFT, car.name, 18., STEEL);
         let t = self.stage.telemetry.0[h];
         let status = if !s.active() && s.finish.is_none() {

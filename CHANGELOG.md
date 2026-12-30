@@ -1,5 +1,7 @@
 # Jetblade · Unveröffentlicht
 
+- **Mehrspieler:** Lobby für bis zu acht Spieler, Beitritt per IP-Adresse im eigenen Netz oder übers Internet, ohne Server und Konto. Der Host hat keinen Vorteil bei der Eingabe, Abweichungen werden laufend korrigiert. Bei Verbindungsabbruch übernimmt die KI. [#12](https://github.com/fl0wb0b/jetblade/issues/12)
+- Adressen lassen sich aus der Zwischenablage einfügen und kopieren.
 - Die KI fährt menschlicher. Sie sucht sich freie Spuren, hält in Kurven Abstand zur Bande, nutzt Windschatten und zündet den Boost auf freier Gerade. Dafür hat jeder Fahrer gute und schlechte Phasen und macht Fehler, auf Novize öfter, auf Meister selten. Das Tempo des Feldes bleibt je Stufe gleich.
 - Effekte sind neu gebaut: Flammen mit Struktur, Druckwelle beim Boost, Funkenregen und Rauch bei Bande und Rempler, Explosionen mit Feuerball und Lichtblitz, Rauchfahne bei wenig Energie. Schnee, Sand, Regen und Glut ziehen am Fahrer vorbei, im Gewitter schlagen Blitze ein. Die Einstellungen für Tempo, Spuren und Kollisionen und die Bewegungsreduktion gelten weiter.
 - Startampel mit fünf Lampen am Tor, am Startfeld und in der Anzeige. Sie schließt von außen nach innen und springt zum Start auf Grün.

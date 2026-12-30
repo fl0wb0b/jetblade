@@ -20,6 +20,7 @@ mod effects;
 mod grid;
 mod hangar;
 mod hud;
+mod online;
 mod options;
 mod pads;
 mod pause;
@@ -44,6 +45,7 @@ enum Screen {
     Records,
     Options,
     Help,
+    Online,
 }
 
 struct Particle {
@@ -142,6 +144,9 @@ pub struct App {
     arcade: arcade::Arcade,
     loading: Option<WorldLoad>,
     cup: Option<Cup>,
+    online: online::Online,
+    /// Seit dem letzten Rechnen wurde ein Bild gezeichnet, das Fenster ist also sichtbar
+    drawn: bool,
     track_id: Option<usize>,
     random_seed: u32,
     paused: bool,
@@ -254,6 +259,8 @@ impl App {
             arcade: arcade::Arcade::new(if quiet { 1 } else { seed }),
             loading: None,
             cup: None,
+            online: Default::default(),
+            drawn: false,
             track_id: Some(0),
             random_seed: seed % 9973,
             paused: false,
@@ -317,7 +324,7 @@ impl App {
                 if self.shot.is_some() {
                     self.arcade.preview_view(&mut self.save, &p);
                     if p[0].starts_with("haupt") {
-                        self.main_sel = (n(1, 0.) as usize).min(8);
+                        self.main_sel = (n(1, 0.) as usize).min(9);
                         self.go(Screen::Main);
                     }
                 }
@@ -351,6 +358,7 @@ impl App {
             "optionen" => self.screen = Screen::Options,
             "hilfe" => self.screen = Screen::Help,
             "zeiten" => self.screen = Screen::Records,
+            "mehrspieler" | "lobby" | "netzrennen" => self.online_preview(p[0]),
             "tasten" => self.go(Screen::Main),
             k => {
                 self.mode = match k {
@@ -403,6 +411,31 @@ impl App {
         self.fade = 0.0;
     }
 
+    /// Strecke fertig aufgebaut?
+    fn loaded(&mut self) {
+        if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Ok((t, w)) => {
+                    self.gpu.lock().unwrap().pending = Some(w);
+                    self.loading = None;
+                    self.begin(t);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.loading = None;
+                    self.cup = None;
+                    self.paused = false;
+                    if self.online.on() {
+                        self.leave_online(Some("Die Strecke konnte nicht geladen werden.".into()));
+                    } else {
+                        self.load_error = true;
+                        self.go(Screen::Main);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
+
     fn record_key(&self) -> Option<String> {
         self.track_id.map(|i| rec_key(TRACKS[i].name))
     }
@@ -423,14 +456,16 @@ impl App {
         self.ghost_rec.clear();
         self.ghost = None;
         let humans = if self.mode == Mode::Duel { 2 } else { 1 };
-        let grid = grid::build(&mut self.rng, self.mode, false, &self.save, humans, self.cup.as_mut());
-        let mut r = Race::new(tr, self.mode, LAPS, self.save.level, &grid, (self.rng.next() * 1e6) as u32);
+        let mut r = self.online_race(tr.clone()).unwrap_or_else(|| {
+            let grid = grid::build(&mut self.rng, self.mode, false, &self.save, humans, self.cup.as_mut());
+            Race::new(tr, self.mode, LAPS, self.save.level, &grid, (self.rng.next() * 1e6) as u32)
+        });
         if self.mode == Mode::Knockout {
             for s in r.ships.iter_mut().filter(|s| s.human.is_none()) {
                 s.energy = 48.0;
             }
         }
-        self.stage = staging::Stage::start(&r, self.save.presentation, self.jump.is_none());
+        self.stage = staging::Stage::start(&r, self.save.presentation, self.jump.is_none() && !self.online.on());
         self.stage.capture_confirm(&self.pads);
         self.assign_pads();
         if let Some(t) = self.jump.take() {
@@ -523,10 +558,17 @@ impl App {
         }
         self.arcade.pad_edge = false;
         self.arcade.pad_held = false;
+        let typing = self.typing();
         let mut n = ctx.input(|i| {
+            if typing {
+                // Buchstaben gehören ins Textfeld, nur Pfeile, Enter und Escape steuern
+                self.options.begin_frame(i);
+                let p = |k| options::pressed(i, k);
+                return Nav { dy: p(Key::ArrowDown) as i32 - p(Key::ArrowUp) as i32, ok: p(Key::Enter), back: p(Key::Escape), ..Default::default() };
+            }
             self.options.begin_frame(i);
             let change = |key| {
-                if matches!(self.screen, Screen::Options | Screen::Race | Screen::Results | Screen::Title | Screen::Main | Screen::Help | Screen::Records)
+                if matches!(self.screen, Screen::Options | Screen::Race | Screen::Results | Screen::Title | Screen::Main | Screen::Help | Screen::Records | Screen::Online)
                     || self.paused
                     || self.screen.browser()
                         && matches!(key, Key::Enter | Key::Space | Key::Escape | Key::Backspace)
@@ -718,6 +760,10 @@ impl App {
 
     fn run(&mut self, dt: f32) {
         if self.stage.intro() || self.screen == Screen::Results { return; }
+        if self.online.on() {
+            self.run_online();
+            return;
+        }
         let auto = self.auto;
         let Some(mut r) = self.race.take() else { return };
         self.acc += simulation_delta(dt);
@@ -773,7 +819,7 @@ impl App {
         let (finish, craft, kos, place) = (s.finish, s.craft, s.kos, s.place);
         let lap = s.laps.iter().copied().fold(f32::MAX, f32::min);
         let mut lap_record = false;
-        if matches!(self.mode, Mode::Cup | Mode::Single | Mode::Time) && !self.auto {
+        if matches!(self.mode, Mode::Cup | Mode::Single | Mode::Time) && !self.auto && !self.online.on() {
             if let Some(k) = self.record_key() {
                 let ghost = std::mem::take(&mut self.ghost_rec);
                 let time_mode = self.mode == Mode::Time;
@@ -1510,6 +1556,22 @@ impl eframe::App for App {
         [0.03, 0.06, 0.07, 1.0]
     }
 
+    /// Läuft auch bei minimiertem Fenster. Lobby und Netzwerkrennen dürfen dann nicht stehen bleiben.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let hidden = !std::mem::take(&mut self.drawn);
+        self.poll_online();
+        if self.online.on() {
+            if hidden {
+                self.loaded();
+                self.pend = [Input::default(); 2];
+                if self.screen != Screen::Results {
+                    self.run_online();
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.options.finish(&self.save);
     }
@@ -1529,30 +1591,15 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let sim_dt = simulation_delta(ctx.input(|i| i.unstable_dt));
         let dt = sim_dt.clamp(0.0005, 0.1);
-        if !self.paused {
+        // Ein Netzwerkrennen läuft weiter, auch wenn hier das Menü offen ist
+        if !self.paused || self.online.on() {
             self.time += dt;
         }
         let full = ctx.content_rect();
+        self.drawn = true;
         let mut nav = self.nav(&ctx);
 
-        // Strecke fertig aufgebaut?
-        if let Some(rx) = &self.loading {
-            match rx.try_recv() {
-                Ok((t, w)) => {
-                    self.gpu.lock().unwrap().pending = Some(w);
-                    self.loading = None;
-                    self.begin(t);
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.loading = None;
-                    self.load_error = true;
-                    self.cup = None;
-                    self.paused = false;
-                    self.go(Screen::Main);
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
-        }
+        self.loaded();
         if matches!(self.screen, Screen::Help | Screen::Records)
             && ctx.input(|i| i.focused && i.pointer.secondary_pressed()) {
             nav.back = true;
@@ -1562,7 +1609,7 @@ impl eframe::App for App {
         if self.screen.front() {
             self.front_input(&ctx, full, &mut nav, dt);
         }
-        if !in_title && self.screen != Screen::Title && !self.arcade.suppress(self.screen) && ctx.input(|i| {
+        if !in_title && !matches!(self.screen, Screen::Title | Screen::Online) && !self.arcade.suppress(self.screen) && ctx.input(|i| {
             if self.screen == Screen::Options {
                 self.options.allows_shortcut(i, nav) && options::pressed(i, Key::V)
             } else {
@@ -1578,7 +1625,7 @@ impl eframe::App for App {
         let racing = self.screen == Screen::Race && self.race.is_some();
         let mut just_paused = false;
         let intro = self.stage.intro();
-        let focused = ctx.input(|i| i.focused) || self.shot.is_some() && self.auto;
+        let focused = ctx.input(|i| i.focused) || self.shot.is_some() && self.auto || self.online.demo();
         let click = ctx.input(|i| i.pointer.primary_pressed());
         if racing && !self.stage.block_south.is_empty() {
             self.stage.block_south.retain(|id| self.pads.as_ref().is_some_and(|g|
@@ -1611,7 +1658,7 @@ impl eframe::App for App {
             }
         }
         let presenting = self.screen.hangar() || self.screen.browser() || self.screen == Screen::Results;
-        let still = self.paused || presenting || intro || self.race.is_none();
+        let still = self.paused && !self.online.on() || presenting || intro || self.race.is_none();
         if !still {
             effects::advance(&mut self.parts, sim_dt);
             self.run(sim_dt);
@@ -1742,12 +1789,14 @@ impl eframe::App for App {
             Screen::Help => self.menu_help(&k, full, nav),
             Screen::Records => self.menu_records(&k, full, nav),
             Screen::Results => self.results(&ctx, &k, full, nav, sim_dt),
+            Screen::Online => self.paint_online(&ctx, &k, full, nav, dt),
             Screen::Race if self.race.is_some() => {
                 if self.stage.intro() {
                     self.broadcast(&k, full);
                 } else if self.provisional() {
                     self.board(&k, full, true);
                 } else {
+                    self.paint_tags(&k, full);
                     self.race_hud(&k, full);
                 }
                 if self.paused {

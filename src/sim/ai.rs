@@ -106,8 +106,8 @@ impl Race {
     pub(super) fn slip_up(&self, i: usize) -> Option<Mistake> {
         const EVERY: f32 = 4.5;
         let me = &self.ships[i];
-        // Menschen im Autopilot und der Ausrollende nach dem Ziel fahren sauber
-        if me.human.is_some() || me.finish.is_some() || self.time < 3.0 {
+        // Menschen im Autopilot, auch im Netz, und der Ausrollende nach dem Ziel fahren sauber
+        if me.seat.is_some() || me.finish.is_some() || self.time < 3.0 {
             return None;
         }
         let t = self.time / EVERY + me.seek * 7.0;
